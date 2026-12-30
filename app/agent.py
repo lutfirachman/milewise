@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -35,7 +36,13 @@ from app.config import Settings
 from app.models.schemas import ExtractedLeaseTerms, ExtractedOdometerPhoto
 from app.observability.logging import configure_json_logging, emit_structured_event
 from app.observability.tracing import enforce_no_content_capture_env
-from app.plugins import MileWiseMemoryPlugin, MileWiseObservabilityPlugin, MileWisePolicyPlugin
+from app.plugins import (
+    MileWiseMemoryPlugin,
+    MileWiseObservabilityPlugin,
+    MileWisePolicyPlugin,
+    SafePreloadMemoryTool,
+)
+from app.plugins.policy_plugin import make_confirmation_key
 from app.prompts import (
     build_extractor_instruction,
     build_photo_extractor_instruction,
@@ -95,6 +102,7 @@ class MileWiseRuntimeHandles:
   observability_plugin: MileWiseObservabilityPlugin
   memory_plugin: MileWiseMemoryPlugin
   toolset: LeaseToolsetBundle
+  preload_memory_tool: SafePreloadMemoryTool | None = None
 
 
 def build_milewise_app(
@@ -141,13 +149,14 @@ def build_milewise_app(
 
   extractor_tool = AgentTool(agent=contract_extractor, include_plugins=True)
   strategist_tool = AgentTool(agent=financial_strategist, include_plugins=True)
+  preload_memory_tool = SafePreloadMemoryTool()
 
   root_agent = LlmAgent(
       name="milewise_concierge",
       model=flash_model,
       include_contents="default",
       instruction=make_concierge_instruction_provider(settings.default_timezone),
-      tools=[*toolset.adk_tools, extractor_tool, strategist_tool],
+      tools=[*toolset.adk_tools, extractor_tool, strategist_tool, preload_memory_tool],
       sub_agents=[],
   )
 
@@ -178,6 +187,7 @@ def build_milewise_app(
       observability_plugin=observability_plugin,
       memory_plugin=memory_plugin,
       toolset=toolset,
+      preload_memory_tool=preload_memory_tool,
   )
   return adk_app, handles
 
@@ -613,6 +623,25 @@ def format_confirmation_hint(
   return PiiRedactor.scrub_text(hint_text)
 
 
+PENDING_CONFIRMATION_MAX_AGE_SECONDS = 86_400.0
+PENDING_CONFIRMATION_MAX_TURNS = 10
+
+
+def _is_ordinary_user_turn(ev: Any) -> bool:
+  """Return True when an event represents a user chat message (not a confirmation resume)."""
+  ev_content = getattr(ev, "content", None)
+  if not ev_content or getattr(ev_content, "role", None) != "user":
+    return False
+  parts = list(getattr(ev_content, "parts", None) or [])
+  if any(
+      getattr(getattr(p, "function_response", None), "name", None)
+      == "adk_request_confirmation"
+      for p in parts
+  ):
+    return False
+  return any(bool(str(getattr(p, "text", "") or "").strip()) for p in parts)
+
+
 def extract_pending_confirmations(events: list[Any]) -> list[dict[str, Any]]:
   """Extract structured confirmation requests strictly from stored session/event payloads."""
   pending: list[dict[str, Any]] = []
@@ -648,6 +677,55 @@ def extract_pending_confirmations(events: list[Any]) -> list[dict[str, Any]]:
           }
       )
   return pending
+
+
+def filter_active_pending_confirmations(
+    events: list[Any],
+    *,
+    now_ts: float | None = None,
+    max_age_seconds: float = PENDING_CONFIRMATION_MAX_AGE_SECONDS,
+    max_turns: int = PENDING_CONFIRMATION_MAX_TURNS,
+) -> list[dict[str, Any]]:
+  """Return deduplicated, unresolved, and non-expired pending confirmations."""
+  resolved_ids: set[str] = set()
+  ordinary_turn_indices: list[int] = []
+  for idx, ev in enumerate(events):
+    if _is_ordinary_user_turn(ev):
+      ordinary_turn_indices.append(idx)
+    ev_content = getattr(ev, "content", None)
+    for part in getattr(ev_content, "parts", None) or []:
+      fr = getattr(part, "function_response", None)
+      if fr and fr.name == "adk_request_confirmation" and fr.id:
+        resolved_ids.add(fr.id)
+
+  effective_now = time.time() if now_ts is None else now_ts
+  latest_by_key: dict[str, dict[str, Any]] = {}
+  for idx, ev in enumerate(events):
+    items = extract_pending_confirmations([ev])
+    if not items:
+      continue
+    turns_after = sum(1 for turn_idx in ordinary_turn_indices if turn_idx > idx)
+    if turns_after >= max_turns:
+      continue
+    ev_ts = getattr(ev, "timestamp", None)
+    expires_at: str | None = None
+    if isinstance(ev_ts, (int, float)) and ev_ts > 0:
+      if (effective_now - float(ev_ts)) > max_age_seconds:
+        continue
+      expires_at = datetime.fromtimestamp(float(ev_ts) + max_age_seconds, tz=UTC).isoformat()
+
+    for item in items:
+      if item["approval_id"] in resolved_ids:
+        continue
+      if expires_at is not None:
+        item = {**item, "expires_at": expires_at}
+      raw_args = item.get("args")
+      gate_args = raw_args if isinstance(raw_args, dict) else None
+      gate_key = make_confirmation_key(str(item.get("tool_name", "")), gate_args)
+      latest_by_key.pop(gate_key, None)
+      latest_by_key[gate_key] = item
+
+  return list(latest_by_key.values())
 
 
 def build_confirmation_response_content(approval_id: str, confirmed: bool) -> types.Content:

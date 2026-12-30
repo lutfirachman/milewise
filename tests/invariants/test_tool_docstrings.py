@@ -1,4 +1,4 @@
-"""Invariant test asserting Google-style docstrings across all 9 ADK tools."""
+"""Invariant test asserting Google-style docstrings across all 11 ADK tools."""
 
 from __future__ import annotations
 

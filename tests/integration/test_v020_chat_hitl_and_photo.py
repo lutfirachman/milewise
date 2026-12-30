@@ -13,6 +13,7 @@ from typing import Any
 
 import httpx
 from google.adk.errors import StaleSessionError
+from google.adk.memory import InMemoryMemoryService
 from google.adk.models.base_llm import BaseLlm
 from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
@@ -104,6 +105,29 @@ class _ScenarioLlm(BaseLlm):
           return
 
     text = "\n".join(str(getattr(p, "text", "")) for p in parts if getattr(p, "text", None)).lower()
+
+    if self.mode == "queue_trip_second" and "second trip" in text:
+      yield LlmResponse(
+          content=types.Content(
+              role="model",
+              parts=[
+                  types.Part(
+                      function_call=types.FunctionCall(
+                          id="fc-second-trip",
+                          name="add_planned_trip",
+                          args={
+                              "contract_id": "c_trip_check",
+                              "title": "Big Sur",
+                              "trip_miles": 320,
+                              "planned_date": (date.today() + timedelta(days=15)).isoformat(),
+                          },
+                      )
+                  )
+              ],
+          ),
+          partial=False,
+      )
+      return
 
     if self.mode == "save_once" or ("queue save" in text or "ask budget" in text):
       # LLM tries to emit the exact same save_lease_contract call twice across turns
@@ -390,5 +414,102 @@ async def test_concurrent_same_session_chat_and_stale_session_retry_409(
       assert r_409.status_code == 409
       assert r_409.json()["trace_id"]
       assert "in progress" in r_409.json()["detail"].lower()
+  finally:
+    await repo.close()
+
+
+async def test_b1_turn_scoped_reply_pending_expiry_and_cross_session_preload(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+  """B1 & M-1 integration: turn-scoped fallback reply, pending expiry 409, and cross-session recall."""
+  settings = Settings(
+      _env_file=None,
+      app_env="test",
+      auth_mode="dev_local",
+      public_base_url="http://testserver",
+      sqlite_db_path=str(tmp_path / "b1m1.db"),
+      session_db_url=f"sqlite+aiosqlite:///{tmp_path / 'b1m1_sess.db'}",
+  )
+  repo = SqliteLedgerRepository(settings.sqlite_db_path)
+  seen_requests: list[str] = []
+
+  class _MemorySpyLlm(_ScenarioLlm):
+    async def generate_content_async(
+        self, llm_request: LlmRequest, stream: bool = False
+    ) -> AsyncGenerator[LlmResponse, None]:
+      seen_requests.append(
+          "\n".join(
+              p.text
+              for c in (llm_request.contents or [])
+              for p in (c.parts or [])
+              if getattr(p, "text", None)
+          )
+      )
+      async for ev in super().generate_content_async(llm_request, stream=stream):
+        yield ev
+
+  spy_llm = _MemorySpyLlm(model="fake-flash", mode="save_once")
+  mem_svc = InMemoryMemoryService()
+  app = create_app(
+      settings,
+      ledger_repo=repo,
+      session_service=DatabaseSessionService(db_url=settings.session_db_url),
+      memory_service=mem_svc,
+      flash_model_override=spy_llm,
+      pro_model_override=spy_llm,
+      summarizer_llm=spy_llm,
+  )
+
+  try:
+    async with _authed_client(app) as client:
+      # 1. Turn 1 pauses save_lease_contract -> reply shows saving lease
+      t1 = await client.post("/api/chat", json={"message": "Queue save lease"})
+      assert t1.status_code == 200
+      d1 = t1.json()
+      sid = d1["session_id"]
+      assert "Confirm saving lease" in d1["reply"]
+      assert len(d1["pending_confirmations"]) == 1
+      save_approval = d1["pending_confirmations"][0]
+
+      # 2. Turn 2 pauses add_planned_trip -> pending_confirmations keeps BOTH cards, reply mentions ONLY Big Sur
+      spy_llm.mode = "queue_trip_second"
+      t2 = await client.post(
+          "/api/chat",
+          json={"session_id": sid, "message": "Queue second trip to Big Sur"},
+      )
+      assert t2.status_code == 200
+      d2 = t2.json()
+      assert len(d2["pending_confirmations"]) == 2
+      assert "Big Sur" in d2["reply"]
+      assert "Confirm saving lease" not in d2["reply"]
+      assert " | " not in d2["reply"]
+
+      # 3. Expire pendings by turn limit (max_turns=1) -> save_lease_contract expires -> 409 on resume
+      monkeypatch.setattr(dash_main, "_PENDING_CONFIRMATION_MAX_TURNS", 1)
+      dash_after_expiry = await client.get(f"/api/dashboard?session_id={sid}")
+      assert dash_after_expiry.status_code == 200
+      active_names = [p["tool_name"] for p in dash_after_expiry.json()["pending_confirmations"]]
+      assert "save_lease_contract" not in active_names
+
+      res_expired = await client.post(
+          "/api/hitl/resume",
+          json={
+              "session_id": sid,
+              "invocation_id": save_approval["invocation_id"],
+              "function_call_id": save_approval["approval_id"],
+              "confirmed": True,
+          },
+      )
+      assert res_expired.status_code == 409
+      assert "expired" in res_expired.json()["detail"].lower()
+
+      # 4. M-1: Cross-session memory recall across Session A -> Session B
+      monkeypatch.setattr(dash_main, "_PENDING_CONFIRMATION_MAX_TURNS", 10)
+      spy_llm.mode = "default"
+      seen_requests.clear()
+      await client.post("/api/chat", json={"message": "I frequently drive Tahoe weekends"})
+      await client.post("/api/chat", json={"message": "What weekend driving habit did I mention?"})
+      assert any("<PAST_CONVERSATIONS>" in req and "Tahoe" in req for req in seen_requests)
   finally:
     await repo.close()

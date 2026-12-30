@@ -11,6 +11,8 @@ const state = {
   plannedTrips: [],
   pendingConfirmations: [],
   chatMessages: [],
+  inFlightTurns: [],
+  nextTurnSeq: 1,
   sessionId: null,
   activeTab: "dashboard",
   activeFilter: "all",
@@ -740,6 +742,9 @@ function renderHitlCards() {
     if (item.hint) {
       card.appendChild(el("div", "kpi-sub", item.hint));
     }
+    if (item.expires_at) {
+      card.appendChild(el("div", "kpi-sub", "Auto-expires after 10 turns or 24h"));
+    }
 
     const argsPre = el("pre", "hitl-args", JSON.stringify({ args: item.args, payload: item.payload }, null, 2));
     card.appendChild(argsPre);
@@ -844,16 +849,44 @@ async function loadDashboard(contractId = null) {
   renderChat();
 }
 
+function renderTypingStatus() {
+  const typing = document.getElementById("chat-typing");
+  const list = document.getElementById("chat-typing-list");
+  if (!typing) return;
+  if (list) list.replaceChildren();
+  if (state.inFlightTurns.length === 0) {
+    typing.hidden = true;
+    return;
+  }
+  typing.hidden = false;
+  if (!list) return;
+  state.inFlightTurns.forEach((turn, idx) => {
+    const prefix = idx === 0 ? "Active" : `Queued (#${idx})`;
+    const row = el("div", idx === 0 ? "chat-typing-item" : "chat-typing-item chat-typing-queued", `${prefix}: ${turn.label}`);
+    list.appendChild(row);
+  });
+}
+
+function enqueueInFlightTurn(label) {
+  const id = state.nextTurnSeq++;
+  state.inFlightTurns.push({ id, label });
+  renderTypingStatus();
+  return id;
+}
+
+function finishInFlightTurn(id) {
+  state.inFlightTurns = state.inFlightTurns.filter((t) => t.id !== id);
+  renderTypingStatus();
+}
+
 async function submitChatPrompt(msg) {
   const clean = msg.trim();
   if (!clean) return;
-  const typing = document.getElementById("chat-typing");
-  const sendBtn = document.getElementById("chat-submit-btn");
+  const snippet = clean.length > 42 ? `${clean.slice(0, 42)}...` : clean;
+  const turnId = enqueueInFlightTurn(snippet);
 
   state.chatMessages.push({ role: "user", text: clean });
   renderChat();
-  if (typing) typing.hidden = false;
-  if (sendBtn) sendBtn.disabled = true;
 
   try {
     const res = await apiJson("/api/chat", {
@@ -875,14 +908,13 @@ async function submitChatPrompt(msg) {
     renderHitlCards();
     await loadDashboard(state.contract ? state.contract.contract_id : null);
   } finally {
-    if (typing) typing.hidden = true;
-    if (sendBtn) sendBtn.disabled = false;
+    finishInFlightTurn(turnId);
   }
 }
 
 async function resumeHitl(item, confirmed) {
-  const typing = document.getElementById("chat-typing");
-  if (typing) typing.hidden = false;
+  const actionLabel = confirmed ? `Approving ${item.tool_name}` : `Rejecting ${item.tool_name}`;
+  const turnId = enqueueInFlightTurn(actionLabel);
   try {
     const res = await apiJson("/api/hitl/resume", {
       method: "POST",
@@ -908,7 +940,7 @@ async function resumeHitl(item, confirmed) {
     }
     await loadDashboard(state.contract ? state.contract.contract_id : null);
   } finally {
-    if (typing) typing.hidden = true;
+    finishInFlightTurn(turnId);
   }
 }
 

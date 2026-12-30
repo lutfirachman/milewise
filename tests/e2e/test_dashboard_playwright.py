@@ -129,12 +129,14 @@ with sync_playwright() as p:
 
     # 5. Quick prompt chip triggers Chat -> HITL confirmation card -> Approve
     assert page.locator("[data-chat-prompt]").count() == 4
+    assert page.locator("#chat-typing-list").count() == 1
     page.fill("#chat-input", "Save second lease contract")
     page.click("#chat-submit-btn")
     page.wait_for_selector("#hitl-container .hitl-card button.btn-primary", state="visible", timeout=10000)
     page.click("#hitl-container .hitl-card button.btn-primary")
     page.wait_for_timeout(500)
     assert page.locator("#hitl-container .hitl-card").count() == 0, "HITL card should clear after approval"
+    assert page.locator("#chat-typing").is_hidden(), "Typing status should clear after queue drains"
 
     # 6. Upload Contract PDF tab -> Extract Terms
     page.click("#tab-btn-upload")

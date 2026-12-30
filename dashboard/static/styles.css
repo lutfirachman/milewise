@@ -877,16 +877,34 @@ th button {
 
 .chat-typing {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   font-size: 0.82rem;
   color: var(--ink-muted);
   padding: 6px 4px 10px;
 }
 
+.chat-typing-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chat-typing-item {
+  overflow-wrap: anywhere;
+}
+
+.chat-typing-queued {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
 .typing-dot {
   width: 8px;
   height: 8px;
+  margin-top: 5px;
+  flex-shrink: 0;
   border-radius: 50%;
   background: var(--accent);
   animation: pulse-dot 1s infinite ease-in-out;

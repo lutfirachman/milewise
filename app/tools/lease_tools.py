@@ -375,7 +375,7 @@ def build_lease_tools(
         if not tool_context.tool_confirmation:
           tool_context.request_confirmation(
               hint=(
-                  f"Confirm anomalous odometer reading {reading_miles} mi on {reading_date} "
+                  f"Confirm anomalous odometer reading {reading_miles:,} mi on {reading_date} "
                   f"(flags: {', '.join(flags)})."
               ),
               payload={

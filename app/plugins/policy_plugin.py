@@ -118,6 +118,8 @@ class MileWisePolicyPlugin(BasePlugin):
           for part in (content.parts or [])
           if getattr(part, "text", None)
       ]
+      if any("<PAST_CONVERSATIONS>" in t for t in texts):
+        continue
       if texts:
         user_chunks = texts
         break

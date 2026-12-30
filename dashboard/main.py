@@ -22,6 +22,8 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 from app.agent import (
+    PENDING_CONFIRMATION_MAX_AGE_SECONDS,
+    PENDING_CONFIRMATION_MAX_TURNS,
     PdfLlmParser,
     build_confirmation_response_content,
     build_memory_service,
@@ -30,6 +32,7 @@ from app.agent import (
     extract_contract_ephemeral,
     extract_odometer_photo_ephemeral,
     extract_pending_confirmations,
+    filter_active_pending_confirmations,
     is_raw_adk_confirmation_text,
 )
 from app.config import Settings, get_settings
@@ -87,6 +90,8 @@ CSP_HEADER = (
 
 _CHAT_TURN_TIMEOUT_SECONDS = 90.0
 _MAX_CHAT_LLM_CALLS = 12
+_PENDING_CONFIRMATION_MAX_AGE_SECONDS = PENDING_CONFIRMATION_MAX_AGE_SECONDS
+_PENDING_CONFIRMATION_MAX_TURNS = PENDING_CONFIRMATION_MAX_TURNS
 
 
 class ReadingCreateBody(OdometerEntryInput):
@@ -372,21 +377,11 @@ def create_app(
     if sess is None:
       return []
     events = list(getattr(sess, "events", None) or [])
-    pending = extract_pending_confirmations(events)
-    resolved_ids: set[str] = set()
-    for ev in events:
-      ev_content = getattr(ev, "content", None)
-      for part in getattr(ev_content, "parts", None) or []:
-        fr = getattr(part, "function_response", None)
-        if fr and fr.name == "adk_request_confirmation" and fr.id:
-          resolved_ids.add(fr.id)
-    unresolved = [item for item in pending if item["approval_id"] not in resolved_ids]
-    latest_by_key: dict[str, dict[str, Any]] = {}
-    for item in unresolved:
-      gate_key = make_confirmation_key(item.get("tool_name", ""), item.get("args"))
-      latest_by_key.pop(gate_key, None)
-      latest_by_key[gate_key] = item
-    return list(latest_by_key.values())
+    return filter_active_pending_confirmations(
+        events,
+        max_age_seconds=_PENDING_CONFIRMATION_MAX_AGE_SECONDS,
+        max_turns=_PENDING_CONFIRMATION_MAX_TURNS,
+    )
 
   if STATIC_DIR.exists():
     api.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -855,7 +850,13 @@ def create_app(
           )
 
       pending = await _list_session_pending(user.user_id, session.id)
-      reply, tool_results = _extract_reply_and_tools(events, pending_confirmations=pending)
+      pending_by_id = {item["approval_id"]: item for item in pending}
+      turn_pending = [
+          pending_by_id[item["approval_id"]]
+          for item in extract_pending_confirmations(events)
+          if item["approval_id"] in pending_by_id
+      ]
+      reply, tool_results = _extract_reply_and_tools(events, pending_confirmations=turn_pending)
       return JSONResponse(
           status_code=status.HTTP_200_OK,
           content={
@@ -892,7 +893,7 @@ def create_app(
       if match is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Confirmation request is stale or already resolved.",
+            detail="Confirmation request has expired or was already resolved.",
         )
 
       if body.confirmed and body.modified_args:
@@ -938,7 +939,7 @@ def create_app(
             if refreshed_match is None:
               raise HTTPException(
                   status_code=status.HTTP_409_CONFLICT,
-                  detail="Confirmation request is stale or already resolved.",
+                  detail="Confirmation request has expired or was already resolved.",
               ) from err
             match = refreshed_match
             inv_id = body.invocation_id or match["invocation_id"]
@@ -998,7 +999,13 @@ def create_app(
           )
 
       remaining = await _list_session_pending(user.user_id, body.session_id)
-      reply, tool_results = _extract_reply_and_tools(events, pending_confirmations=remaining)
+      remaining_by_id = {item["approval_id"]: item for item in remaining}
+      turn_remaining = [
+          remaining_by_id[item["approval_id"]]
+          for item in extract_pending_confirmations(events)
+          if item["approval_id"] in remaining_by_id
+      ]
+      reply, tool_results = _extract_reply_and_tools(events, pending_confirmations=turn_remaining)
       tool_errors: list[str] = []
       for tr in tool_results:
         resp_obj = tr.get("response") or {}

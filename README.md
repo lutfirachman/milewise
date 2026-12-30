@@ -1,6 +1,6 @@
 # MileWise — Lease Mileage Concierge
 
-**Version:** `v0.2.1` · **Framework:** Google ADK `2.17.1` · **Storage:** SQLite (Local) / Cloud Firestore (GCP)
+**Version:** `v0.3.0rc1` · **Framework:** Google ADK `2.17.1` · **Storage:** SQLite (Local) / Cloud Firestore (GCP)
 
 MileWise tracks vehicle lease mileage against prorated daily allowances, captures dashboard odometer photos ephemerally, flags anomalous odometer submissions before persistence, separates speculative trips from confirmed commitments, and computes deterministic Turn-In, Mileage Pre-Buy, and Lease Buyout comparisons.
 

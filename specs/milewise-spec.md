@@ -1,6 +1,6 @@
 # MileWise Concierge — Functional, Security & Performance Specification
 
-spec_version: "1.0.0"
+spec_version: "1.2.0"
 service_name: "milewise"
 runtime: "google-adk==2.17.1"
 timezone_default: "America/Los_Angeles"
@@ -12,13 +12,20 @@ timezone_default: "America/Los_Angeles"
 ```yaml
 pdf_max_bytes: 5242880
 pdf_max_pages: 25
+photo_max_bytes: 8388608
 daily_spike_miles: 300
 pace_outlier_multiplier: 3.0
 pace_outlier_min_readings: 3
+min_trailing_window_span_days: 14
 stale_reading_days: 30
 caution_cap_ratio: 0.90
 compaction_interval: 5
 compaction_overlap_size: 1
+max_chat_llm_calls: 12
+chat_turn_timeout_seconds: 90
+pending_confirmation_max_age_seconds: 86400
+pending_confirmation_max_turns: 10
+memory_preload_timeout_seconds: 1.5
 ```
 
 ---
@@ -63,6 +70,20 @@ Feature: Tenant Isolation, PII Redaction, and Fail-Closed Production Auth
     Then user_b receives NotFoundError without accessing user_a rows or altering schema
     And PiiRedactor scrubs VIN, SSN, DL, account numbers, email, phone, and address in linear time (<5 ms on 50 KB)
     And Settings rejects AUTH_MODE=dev_local or missing session secret when APP_ENV=production
+
+Feature: Bounded Orchestration, Concurrency, Pending Expiry & Proactive Memory
+  Scenario: Serialize same-session turns, expire stale HITL gates, and preload scrubbed memories
+    Given two concurrent POST /api/chat requests target the same session_id
+    When per-session asyncio.Lock serializes the turns and retries once on StaleSessionError
+    Then both requests complete safely or return HTTP 409 with trace_id if contention persists
+    And unresolved pending confirmations expire after 10 user turns or 24 hours
+    And SafePreloadMemoryTool injects only PII-scrubbed, injection-filtered prior habits on fresh turns
+
+Feature: Ephemeral Camera Odometer Photo Scan
+  Scenario: Scan dashboard odometer images without persisting bytes
+    Given an authenticated driver uploads a valid JPEG/PNG/WebP/HEIC dashboard photo under 8 MB
+    When POST /api/readings/extract-photo runs in memory
+    Then image bytes are discarded immediately, kilometers convert cleanly to miles, and manual confirmation is required before ledger persistence
 
 Feature: Domain Latency Budgets
   Scenario: Deterministic calculation and batch storage meet latency targets

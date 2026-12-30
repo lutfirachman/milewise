@@ -4,6 +4,19 @@ All notable changes to **MileWise** are documented in this file.
 
 ---
 
+## `[0.3.0rc1]` — `2026-12-30`
+
+### Added
+- **Turn-Scoped & Auto-Expiring Pending Confirmations (`B1`):** Added `filter_active_pending_confirmations()` (`app/agent.py`) with configurable `10`-turn and `24h` expiry plus `expires_at` ISO metadata; scoped `/api/chat` and `/api/hitl/resume` fallback replies strictly to confirmations emitted on the active turn while preserving all active approval cards (`dashboard/main.py`, `dashboard/static/app.js`).
+- **Per-Queued-Turn Chat Typing UX (`B3`):** Added `inFlightTurns` queue state (`Active:` / `Queued (#N):`) shared across chat prompts and HITL confirmation resumes (`dashboard/static/{index.html,app.js,styles.css}`).
+- **Proactive Sanitized Cross-Session Memory Recall (`M-1`):** Added `SafePreloadMemoryTool(BaseTool)` (`app/plugins/memory_plugin.py`, attached in `app/agent.py`) with a `1.5s` timeout, max `8` entries / `2,000` chars, PII redaction, injection filtering, and child OTel span instrumentation on fresh user turns only (`MileWisePolicyPlugin` excludes transient `<PAST_CONVERSATIONS>` blocks).
+- **Spec Synchronization (`M-2`):** Updated `specs/milewise-spec.md` (`1.2.0`) with current production thresholds and BDD scenarios (`62 passed, 2 skipped` total).
+
+### Fixed
+- **Anomaly Hint Mileage Formatting (`B2`):** Formatted anomalous odometer confirmation hints with thousands separators (e.g., `95,510 mi` in `app/tools/lease_tools.py`).
+
+---
+
 ## `[0.2.1]` — `2026-12-30`
 
 ### Fixed

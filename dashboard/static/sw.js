@@ -1,9 +1,9 @@
 "use strict";
 
-const STATIC_CACHE = "milewise-shell-v0.2.0";
+const STATIC_CACHE = "milewise-shell-v0.2.1";
 const STATIC_ASSETS = [
-  "/static/styles.css?v=0.2.0",
-  "/static/app.js?v=0.2.0",
+  "/static/styles.css?v=0.2.1",
+  "/static/app.js?v=0.2.1",
   "/static/icon.svg",
   "/static/manifest.json",
 ];

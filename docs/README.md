@@ -6,12 +6,13 @@ Structured index of architecture plans, user guides, visual captures, and verifi
 
 | Document | Version | Status | Summary |
 | --- | --- | --- | --- |
+| [PLAN-20261230-milewise-v0.2.1-v1.0.0.md](plans/PLAN-20261230-milewise-v0.2.1-v1.0.0.md) | `1.0.0` | `COMPLETE` | `v0.2.1` patch plan (`R1`–`R4`): per-session `asyncio.Lock` + `StaleSessionError` reload-retry/`409`, clean HITL hint formatting, `_ACCT_RE` `>=4`-digit precision, and direct Flash monthly/daily remaining budget projection (`<9s`) |
 | [PLAN-20261230-milewise-v0.2.0-v1.0.0.md](plans/PLAN-20261230-milewise-v0.2.0-v1.0.0.md) | `1.0.0` | `COMPLETE` | `v0.2.0` hardening & mobile PWA plan: `AgentTool` topology (`max_llm_calls=12`, `90s` timeout), 11 tools, `>=14d` pace floor, pre-validated HITL `void` + error surfacing, PWA + ephemeral camera odometer scan |
 | [PLAN-20261229-milewise-design-doc-v1.3.0.md](plans/PLAN-20261229-milewise-design-doc-v1.3.0.md) | `1.3.0` | `BASELINE` | External-safe MileWise SDD: `google-adk==2.17.1` chat concierge, 4 confirmation gates, ephemeral `/api/contracts/extract`, Firestore named DB + SQLite, Google OAuth/OIDC + CSP/Origin, `/health` & `/ready`, dual deploy profiles & `M0`–`M4` gates |
 
 ## Release Notes (`CHANGELOG.md`)
 
-- [CHANGELOG.md](../CHANGELOG.md) — `v0.2.0` and `v0.1.0` milestone summary.
+- [CHANGELOG.md](../CHANGELOG.md) — `v0.2.1`, `v0.2.0`, and `v0.1.0` milestone summary.
 
 ## Guides (`docs/guides/`)
 
@@ -23,4 +24,4 @@ Structured index of architecture plans, user guides, visual captures, and verifi
 
 | Document | Version | Status | Summary |
 | --- | --- | --- | --- |
-| [REPORT-20261230-milewise-release-v1.0.0.md](reports/REPORT-20261230-milewise-release-v1.0.0.md) | `v0.2.0` | `COMPLETE` | Release readiness matrix covering pytest (`57 passed, 2 skipped`), ruff/ty, live ADK evals (`6/6`), live robustness harnesses (`39/39` + `15/15`), vision smoke tests, `5×2` Light/Dark Playwright E2E, Terraform validation, and security controls |
+| [REPORT-20261230-milewise-release-v1.0.0.md](reports/REPORT-20261230-milewise-release-v1.0.0.md) | `v0.2.1` | `COMPLETE` | Release readiness matrix covering pytest (`60 passed, 2 skipped`), ruff/ty, live ADK evals (`6/6`), live robustness harnesses (`39/39` + `15/15` + `28/29` w/ `200, 200` concurrency & `<9s` budget routing), vision smoke tests, `5×2` Light/Dark Playwright E2E, Terraform validation, and security controls |

@@ -59,9 +59,29 @@ def test_pii_redactor_nested_dict_depth_guard_and_exceptions() -> None:
   assert "123-45-6789" not in exc_msg
 
 
+def test_pii_redactor_does_not_overscrub_account_prose_while_redacting_real_ids() -> None:
+  """Prose mentioning 'account' remains intact while true >=4-digit account IDs are scrubbed."""
+  positives = (
+      "Account #ACCT-987654",
+      "Acct: 4455-6677",
+      "Account Number 12345678",
+  )
+  for sample in positives:
+    assert PiiRedactor.scrub_text(f"Ref {sample} ok") == "Ref [REDACTED_ACCOUNT] ok"
+
+  negatives = (
+      "Contract c_missing was not found in your account.",
+      "Contract c_missing was not found in your account records.",
+      "Check your account balance and account holder details.",
+      "not found in your account\n2027-01-01",
+  )
+  for prose in negatives:
+    assert PiiRedactor.scrub_text(prose) == prose
+
+
 def test_pii_redactor_resists_redos_adversarial_inputs() -> None:
   """Pathological long repetitive strings scrub in linear time (<50 ms)."""
-  adversarial = ("1234 " + "Main " * 5000 + "A" * 50000) * 1
+  adversarial = ("1234 " + "Main " * 5000 + "Account " + "A" * 50000) * 1
   start = time.perf_counter()
   out = PiiRedactor.scrub_text(adversarial)
   elapsed_ms = (time.perf_counter() - start) * 1000.0

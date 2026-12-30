@@ -9,7 +9,10 @@ from typing import Any
 _VIN_RE = re.compile(r"\b(?=[A-HJ-NPR-Z0-9]{17}\b)(?=[A-HJ-NPR-Z]*[0-9])(?=[0-9]*[A-HJ-NPR-Z])[A-HJ-NPR-Z0-9]{17}\b")
 _SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 _DL_RE = re.compile(r"(?i)\b(?:DL|Driver(?:'s)?\s+License)\s*(?:#|No\.?|Number)?\s*:?\s*[A-Z0-9-]{6,15}\b")
-_ACCT_RE = re.compile(r"(?i)\b(?:Acct|Account)\s*(?:#|No\.?|Number)?\s*:?\s*[A-Z0-9-]{6,20}\b")
+_ACCT_RE = re.compile(
+    r"(?i)\b(?:Acct|Account)[ \t]*(?:#|No\.?|Number)?[ \t]*:?[ \t]*"
+    r"(?=[A-Z0-9-]{6,20}\b)(?=(?:[A-Z-]*\d){4})[A-Z0-9-]{6,20}\b"
+)
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,120}\.[A-Za-z]{2,12}\b")
 _PHONE_RE = re.compile(r"(?<!\w)(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b")
 _STREET_SUFFIXES = (

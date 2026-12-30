@@ -4,6 +4,17 @@ All notable changes to **MileWise** are documented in this file.
 
 ---
 
+## `[0.2.1]` — `2026-12-30`
+
+### Fixed
+- **Session Concurrency & Conflict Handling (`R1`):** Added a bounded per-session `asyncio.Lock` registry in `create_app()` covering `/api/chat` and `/api/hitl/resume`, caught `google.adk.errors.StaleSessionError` with one automatic session-reload retry for cross-instance safety, and returned `HTTP 409 Conflict` JSON with `trace_id` (instead of `502`) if conflict persists.
+- **Human-Readable HITL Confirmation Hints (`R2`):** Added `is_raw_adk_confirmation_text()` and `format_confirmation_hint()` in `app/agent.py` and filtered raw ADK internal strings (`FunctionResponse` / `ToolConfirmation`) out of `pending_confirmations` hints and fallback chat replies in `dashboard/main.py`.
+- **PII Redactor Account Precision (`R3`):** Tightened `_ACCT_RE` in `app/security/pii_redactor.py` to require horizontal whitespace and at least `4` digits inside account tokens, preserving normal prose (e.g., `"not found in your account"`) while continuing to redact real account IDs in linear time.
+- **Direct Flash Mileage Budget Routing (`R4`):** Added deterministic `remaining_miles_allowed`, `remaining_daily_budget_miles`, and `remaining_monthly_budget_miles` fields to `MileageProjection` (`app/models/schemas.py`, `app/storage/service.py`) and explicit concierge Rule 2 (`app/prompts/constitution.py`) routing simple remaining/monthly budget questions directly to `calculate_mileage_projection` (cutting latency from `36-38s` down to `7.0-8.7s`), reserving `financial_strategist` strictly for multi-option end-of-lease comparisons.
+- **Regression Coverage:** Added unit, security, and integration tests covering `R1`–`R4` (`60 passed, 2 skipped`).
+
+---
+
 ## `[0.2.0]` — `2026-12-30`
 
 ### Added

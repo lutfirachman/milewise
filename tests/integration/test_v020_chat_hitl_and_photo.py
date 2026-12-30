@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from google.adk.errors import StaleSessionError
 from google.adk.models.base_llm import BaseLlm
 from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
@@ -42,6 +43,14 @@ class _ScenarioLlm(BaseLlm):
       await asyncio.sleep(0.5)
       yield LlmResponse(
           content=types.Content(role="model", parts=[types.Part(text="Too slow")]),
+          partial=False,
+      )
+      return
+
+    if self.mode == "concurrent_delay":
+      await asyncio.sleep(0.05)
+      yield LlmResponse(
+          content=types.Content(role="model", parts=[types.Part(text="Serialized clean turn.")]),
           partial=False,
       )
       return
@@ -237,8 +246,13 @@ async def test_duplicate_pending_dedupe_hitl_error_surfacing_pwa_and_photo(
       assert t1.status_code == 200
       t1_data = t1.json()
       assert len(t1_data["pending_confirmations"]) == 1
-      # P1-3: non-empty summary when model didn't emit text directly
-      assert "save_lease_contract" in t1_data["reply"] or "Confirm" in t1_data["reply"]
+      # P1-3 & R2: human-readable hint/summary with zero raw ADK FunctionResponse/ToolConfirmation leak
+      assert "Confirm saving lease" in t1_data["pending_confirmations"][0]["hint"]
+      assert "FunctionResponse" not in t1_data["pending_confirmations"][0]["hint"]
+      assert "ToolConfirmation" not in t1_data["pending_confirmations"][0]["hint"]
+      assert "FunctionResponse" not in t1_data["reply"]
+      assert "ToolConfirmation" not in t1_data["reply"]
+      assert "Confirm" in t1_data["reply"]
 
       t2 = await client.post(
           "/api/chat",
@@ -307,5 +321,74 @@ async def test_chat_timeout_504_and_exception_502(
       assert r502.status_code == 502
       assert "trace_id" in r502.json()
       assert "RuntimeError" not in r502.json()["detail"]
+  finally:
+    await repo.close()
+
+
+async def test_concurrent_same_session_chat_and_stale_session_retry_409(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+  """R1: serialize same-session chat turns, retry once on StaleSessionError, return 409 if persistent."""
+  settings = Settings(
+      _env_file=None,
+      app_env="test",
+      auth_mode="dev_local",
+      public_base_url="http://testserver",
+      sqlite_db_path=str(tmp_path / "r1.db"),
+      session_db_url=f"sqlite+aiosqlite:///{tmp_path / 'r1_sess.db'}",
+  )
+  repo = SqliteLedgerRepository(settings.sqlite_db_path)
+  llm = _ScenarioLlm(model="fake-flash", mode="concurrent_delay")
+  app = create_app(
+      settings,
+      ledger_repo=repo,
+      session_service=DatabaseSessionService(db_url=settings.session_db_url),
+      flash_model_override=llm,
+      pro_model_override=llm,
+      summarizer_llm=llm,
+  )
+
+  try:
+    async with _authed_client(app) as client:
+      seed = await client.post("/api/chat", json={"message": "Initialize session"})
+      assert seed.status_code == 200
+      sid = seed.json()["session_id"]
+
+      # 1. Two concurrent turns on the same session are serialized -> both 200 (zero 502)
+      r_a, r_b = await asyncio.gather(
+          client.post("/api/chat", json={"session_id": sid, "message": "Turn A"}),
+          client.post("/api/chat", json={"session_id": sid, "message": "Turn B"}),
+      )
+      assert r_a.status_code == 200
+      assert r_b.status_code == 200
+
+      # 2. Simulate one transient cross-instance StaleSessionError -> auto-retry succeeds (200)
+      orig_run_async = dash_main.Runner.run_async
+      calls = {"count": 0}
+
+      async def _flaky_once(self: Any, *args: Any, **kwargs: Any):  # type: ignore[no-untyped-def]
+        calls["count"] += 1
+        if calls["count"] == 1:
+          raise StaleSessionError("Simulated stale timestamp on first instance")
+        async for ev in orig_run_async(self, *args, **kwargs):
+          yield ev
+
+      monkeypatch.setattr(dash_main.Runner, "run_async", _flaky_once)
+      r_retry = await client.post("/api/chat", json={"session_id": sid, "message": "Retry me"})
+      assert r_retry.status_code == 200
+      assert calls["count"] == 2
+
+      # 3. Persistent StaleSessionError after retry -> HTTP 409 Conflict (not 502)
+      async def _always_stale(self: Any, *args: Any, **kwargs: Any):  # type: ignore[no-untyped-def]
+        if False:  # pragma: no cover - keeps function an async generator
+          yield None
+        raise StaleSessionError("Persistent concurrent modification")
+
+      monkeypatch.setattr(dash_main.Runner, "run_async", _always_stale)
+      r_409 = await client.post("/api/chat", json={"session_id": sid, "message": "Conflict me"})
+      assert r_409.status_code == 409
+      assert r_409.json()["trace_id"]
+      assert "in progress" in r_409.json()["detail"].lower()
   finally:
     await repo.close()

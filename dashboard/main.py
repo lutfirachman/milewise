@@ -15,6 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from google.adk.agents.invocation_context import LlmCallsLimitExceededError
 from google.adk.agents.run_config import RunConfig
+from google.adk.errors import StaleSessionError
 from google.adk.models.base_llm import BaseLlm
 from google.adk.runners import Runner
 from google.genai import types
@@ -29,6 +30,7 @@ from app.agent import (
     extract_contract_ephemeral,
     extract_odometer_photo_ephemeral,
     extract_pending_confirmations,
+    is_raw_adk_confirmation_text,
 )
 from app.config import Settings, get_settings
 from app.models.schemas import (
@@ -221,6 +223,8 @@ def _extract_reply_and_tools(
         )
       text = getattr(part, "text", None)
       if role == "model" and text and not getattr(ev, "partial", False):
+        if pending_confirmations and is_raw_adk_confirmation_text(text):
+          continue
         replies.append(text.strip())
   combined = "\n\n".join(r for r in replies if r)
   if combined:
@@ -326,6 +330,21 @@ def create_app(
 
   def _runner() -> Runner:
     return Runner(app=adk_app, session_service=sess_svc, memory_service=mem_svc)
+
+  session_locks: dict[tuple[str, str], asyncio.Lock] = {}
+  max_session_locks = 512
+
+  def _get_session_lock(user_id: str, session_id: str) -> asyncio.Lock:
+    key = (user_id, session_id)
+    lock = session_locks.get(key)
+    if lock is None:
+      if len(session_locks) >= max_session_locks:
+        unlocked = [k for k, lk in session_locks.items() if not lk.locked()]
+        for stale_key in unlocked[: max(1, len(unlocked) // 2)]:
+          session_locks.pop(stale_key, None)
+      lock = asyncio.Lock()
+      session_locks[key] = lock
+    return lock
 
   async def _collect_bounded_events(**run_kwargs: Any) -> list[Any]:
     events: list[Any] = []
@@ -738,15 +757,6 @@ def create_app(
           app_name=adk_app.name, user_id=user.user_id, state=initial_state
       )
 
-    existing_pending = await _list_session_pending(user.user_id, session.id)
-    pending_keys = [
-        make_confirmation_key(item.get("tool_name", ""), item.get("args"))
-        for item in existing_pending
-    ]
-    state_delta: dict[str, Any] = {"milewise:pending_gate_keys": pending_keys}
-    if effective_cid:
-      state_delta["active_contract_id"] = effective_cid
-
     prompt_text = body.message
     if effective_cid:
       prompt_text = f"[active_contract_id={effective_cid}]\n{body.message}"
@@ -757,165 +767,260 @@ def create_app(
       prompt_text = f"[available_contracts={contract_summary}]\n{body.message}"
 
     trace_id = uuid4().hex[:12]
-    try:
-      events = await _collect_bounded_events(
-          user_id=user.user_id,
-          session_id=session.id,
-          new_message=types.Content(role="user", parts=[types.Part(text=prompt_text)]),
-          state_delta=state_delta,
-      )
-    except (TimeoutError, LlmCallsLimitExceededError) as exc:
-      emit_structured_event(
-          _LOGGER,
-          level=logging.WARNING,
-          event_type="chat_turn_budget_exceeded",
-          message=f"Chat turn stopped ({type(exc).__name__}).",
-          user_id=user.user_id,
-          session_id=session.id,
-          details={"trace_id": trace_id},
-      )
-      return JSONResponse(
-          status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-          content={
-              "detail": "Concierge timed out or exceeded step limit. Please ask a narrower question.",
-              "trace_id": trace_id,
-          },
-      )
-    except Exception as exc:
-      emit_structured_event(
-          _LOGGER,
-          level=logging.ERROR,
-          event_type="chat_turn_failed",
-          message=f"Unhandled concierge error: {PiiRedactor.scrub_exception(exc)}",
-          user_id=user.user_id,
-          session_id=session.id,
-          details={"trace_id": trace_id},
-      )
-      return JSONResponse(
-          status_code=status.HTTP_502_BAD_GATEWAY,
-          content={
-              "detail": f"Concierge encountered a temporary error (ref: {trace_id}). Please retry.",
-              "trace_id": trace_id,
-          },
-      )
+    async with _get_session_lock(user.user_id, session.id):
+      events: list[Any] = []
+      for attempt in range(2):
+        existing_pending = await _list_session_pending(user.user_id, session.id)
+        pending_keys = [
+            make_confirmation_key(item.get("tool_name", ""), item.get("args"))
+            for item in existing_pending
+        ]
+        state_delta: dict[str, Any] = {"milewise:pending_gate_keys": pending_keys}
+        if effective_cid:
+          state_delta["active_contract_id"] = effective_cid
+        try:
+          events = await _collect_bounded_events(
+              user_id=user.user_id,
+              session_id=session.id,
+              new_message=types.Content(role="user", parts=[types.Part(text=prompt_text)]),
+              state_delta=state_delta,
+          )
+          break
+        except StaleSessionError:
+          if attempt == 0:
+            emit_structured_event(
+                _LOGGER,
+                level=logging.WARNING,
+                event_type="chat_stale_session_retry",
+                message="Stale session timestamp detected; reloading session for one retry.",
+                user_id=user.user_id,
+                session_id=session.id,
+                details={"trace_id": trace_id},
+            )
+            refreshed = await sess_svc.get_session(
+                app_name=adk_app.name, user_id=user.user_id, session_id=session.id
+            )
+            if refreshed is not None:
+              session = refreshed
+            continue
+          emit_structured_event(
+              _LOGGER,
+              level=logging.WARNING,
+              event_type="chat_stale_session_conflict",
+              message="Concurrent chat session conflict persisted after retry.",
+              user_id=user.user_id,
+              session_id=session.id,
+              details={"trace_id": trace_id},
+          )
+          return JSONResponse(
+              status_code=status.HTTP_409_CONFLICT,
+              content={
+                  "detail": "Another request for this conversation is in progress; please retry.",
+                  "trace_id": trace_id,
+              },
+          )
+        except (TimeoutError, LlmCallsLimitExceededError) as exc:
+          emit_structured_event(
+              _LOGGER,
+              level=logging.WARNING,
+              event_type="chat_turn_budget_exceeded",
+              message=f"Chat turn stopped ({type(exc).__name__}).",
+              user_id=user.user_id,
+              session_id=session.id,
+              details={"trace_id": trace_id},
+          )
+          return JSONResponse(
+              status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+              content={
+                  "detail": "Concierge timed out or exceeded step limit. Please ask a narrower question.",
+                  "trace_id": trace_id,
+              },
+          )
+        except Exception as exc:
+          emit_structured_event(
+              _LOGGER,
+              level=logging.ERROR,
+              event_type="chat_turn_failed",
+              message=f"Unhandled concierge error: {PiiRedactor.scrub_exception(exc)}",
+              user_id=user.user_id,
+              session_id=session.id,
+              details={"trace_id": trace_id},
+          )
+          return JSONResponse(
+              status_code=status.HTTP_502_BAD_GATEWAY,
+              content={
+                  "detail": f"Concierge encountered a temporary error (ref: {trace_id}). Please retry.",
+                  "trace_id": trace_id,
+              },
+          )
 
-    pending = await _list_session_pending(user.user_id, session.id)
-    reply, tool_results = _extract_reply_and_tools(events, pending_confirmations=pending)
-    return JSONResponse(
-        status_code=status.HTTP_200_OK,
-        content={
-            "session_id": session.id,
-            "reply": PiiRedactor.scrub_text(reply),
-            "pending_confirmations": pending,
-            "tool_results": tool_results,
-        },
-    )
+      pending = await _list_session_pending(user.user_id, session.id)
+      reply, tool_results = _extract_reply_and_tools(events, pending_confirmations=pending)
+      return JSONResponse(
+          status_code=status.HTTP_200_OK,
+          content={
+              "session_id": session.id,
+              "reply": PiiRedactor.scrub_text(reply),
+              "pending_confirmations": pending,
+              "tool_results": tool_results,
+          },
+      )
 
   @api.post("/api/hitl/resume")
   async def api_hitl_resume(
       body: HitlResumeBody,
       user: _CurrentUser,
   ) -> JSONResponse:
-    session = await sess_svc.get_session(
-        app_name=adk_app.name, user_id=user.user_id, session_id=body.session_id
-    )
-    if session is None:
-      raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
-
-    pending = await _list_session_pending(user.user_id, body.session_id)
-    match = next(
-        (
-            item
-            for item in pending
-            if body.function_call_id
-            in {item["approval_id"], item["original_function_call_id"]}
-        ),
-        None,
-    )
-    if match is None:
-      raise HTTPException(
-          status_code=status.HTTP_409_CONFLICT,
-          detail="Confirmation request is stale or already resolved.",
+    trace_id = uuid4().hex[:12]
+    async with _get_session_lock(user.user_id, body.session_id):
+      session = await sess_svc.get_session(
+          app_name=adk_app.name, user_id=user.user_id, session_id=body.session_id
       )
+      if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
 
-    if body.confirmed and body.modified_args:
-      orig_args = match.get("args") or {}
-      if any(orig_args.get(k) != v for k, v in body.modified_args.items()):
+      pending = await _list_session_pending(user.user_id, body.session_id)
+      match = next(
+          (
+              item
+              for item in pending
+              if body.function_call_id
+              in {item["approval_id"], item["original_function_call_id"]}
+          ),
+          None,
+      )
+      if match is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Paused tool arguments are immutable; reject and submit updated values.",
+            detail="Confirmation request is stale or already resolved.",
         )
 
-    inv_id = body.invocation_id or match["invocation_id"]
-    trace_id = uuid4().hex[:12]
-    try:
-      events = await _collect_bounded_events(
-          user_id=user.user_id,
-          session_id=body.session_id,
-          invocation_id=inv_id,
-          new_message=build_confirmation_response_content(match["approval_id"], body.confirmed),
-      )
-    except (TimeoutError, LlmCallsLimitExceededError) as exc:
-      emit_structured_event(
-          _LOGGER,
-          level=logging.WARNING,
-          event_type="hitl_resume_budget_exceeded",
-          message=f"HITL resume stopped ({type(exc).__name__}).",
-          user_id=user.user_id,
-          session_id=body.session_id,
-          details={"trace_id": trace_id},
-      )
+      if body.confirmed and body.modified_args:
+        orig_args = match.get("args") or {}
+        if any(orig_args.get(k) != v for k, v in body.modified_args.items()):
+          raise HTTPException(
+              status_code=status.HTTP_409_CONFLICT,
+              detail="Paused tool arguments are immutable; reject and submit updated values.",
+          )
+
+      inv_id = body.invocation_id or match["invocation_id"]
+      events: list[Any] = []
+      for attempt in range(2):
+        try:
+          events = await _collect_bounded_events(
+              user_id=user.user_id,
+              session_id=body.session_id,
+              invocation_id=inv_id,
+              new_message=build_confirmation_response_content(match["approval_id"], body.confirmed),
+          )
+          break
+        except StaleSessionError as err:
+          if attempt == 0:
+            emit_structured_event(
+                _LOGGER,
+                level=logging.WARNING,
+                event_type="hitl_stale_session_retry",
+                message="Stale session timestamp detected during HITL resume; reloading pending state.",
+                user_id=user.user_id,
+                session_id=body.session_id,
+                details={"trace_id": trace_id},
+            )
+            pending = await _list_session_pending(user.user_id, body.session_id)
+            refreshed_match = next(
+                (
+                    item
+                    for item in pending
+                    if body.function_call_id
+                    in {item["approval_id"], item["original_function_call_id"]}
+                ),
+                None,
+            )
+            if refreshed_match is None:
+              raise HTTPException(
+                  status_code=status.HTTP_409_CONFLICT,
+                  detail="Confirmation request is stale or already resolved.",
+              ) from err
+            match = refreshed_match
+            inv_id = body.invocation_id or match["invocation_id"]
+            continue
+          emit_structured_event(
+              _LOGGER,
+              level=logging.WARNING,
+              event_type="hitl_stale_session_conflict",
+              message="Concurrent HITL session conflict persisted after retry.",
+              user_id=user.user_id,
+              session_id=body.session_id,
+              details={"trace_id": trace_id},
+          )
+          return JSONResponse(
+              status_code=status.HTTP_409_CONFLICT,
+              content={
+                  "ok": False,
+                  "detail": "Another request for this conversation is in progress; please retry.",
+                  "trace_id": trace_id,
+              },
+          )
+        except (TimeoutError, LlmCallsLimitExceededError) as exc:
+          emit_structured_event(
+              _LOGGER,
+              level=logging.WARNING,
+              event_type="hitl_resume_budget_exceeded",
+              message=f"HITL resume stopped ({type(exc).__name__}).",
+              user_id=user.user_id,
+              session_id=body.session_id,
+              details={"trace_id": trace_id},
+          )
+          return JSONResponse(
+              status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+              content={
+                  "ok": False,
+                  "detail": "Confirmation resume timed out or exceeded step limit.",
+                  "trace_id": trace_id,
+              },
+          )
+        except Exception as exc:
+          emit_structured_event(
+              _LOGGER,
+              level=logging.ERROR,
+              event_type="hitl_resume_failed",
+              message=f"Unhandled HITL resume error: {PiiRedactor.scrub_exception(exc)}",
+              user_id=user.user_id,
+              session_id=body.session_id,
+              details={"trace_id": trace_id},
+          )
+          return JSONResponse(
+              status_code=status.HTTP_502_BAD_GATEWAY,
+              content={
+                  "ok": False,
+                  "detail": f"Could not complete confirmation (ref: {trace_id}).",
+                  "trace_id": trace_id,
+              },
+          )
+
+      remaining = await _list_session_pending(user.user_id, body.session_id)
+      reply, tool_results = _extract_reply_and_tools(events, pending_confirmations=remaining)
+      tool_errors: list[str] = []
+      for tr in tool_results:
+        resp_obj = tr.get("response") or {}
+        st_val = str(resp_obj.get("status", "")).lower()
+        if st_val == "error" or (body.confirmed and st_val == "rejected"):
+          tool_errors.append(
+              str(resp_obj.get("error") or resp_obj.get("detail") or f"Tool {tr.get('tool')} failed.")
+          )
+
+      ok = len(tool_errors) == 0
       return JSONResponse(
-          status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+          status_code=status.HTTP_200_OK,
           content={
-              "ok": False,
-              "detail": "Confirmation resume timed out or exceeded step limit.",
-              "trace_id": trace_id,
+              "ok": ok,
+              "error": PiiRedactor.scrub_text(tool_errors[0]) if tool_errors else None,
+              "session_id": body.session_id,
+              "confirmed": body.confirmed,
+              "reply": PiiRedactor.scrub_text(reply),
+              "pending_confirmations": remaining,
+              "tool_results": tool_results,
           },
       )
-    except Exception as exc:
-      emit_structured_event(
-          _LOGGER,
-          level=logging.ERROR,
-          event_type="hitl_resume_failed",
-          message=f"Unhandled HITL resume error: {PiiRedactor.scrub_exception(exc)}",
-          user_id=user.user_id,
-          session_id=body.session_id,
-          details={"trace_id": trace_id},
-      )
-      return JSONResponse(
-          status_code=status.HTTP_502_BAD_GATEWAY,
-          content={
-              "ok": False,
-              "detail": f"Could not complete confirmation (ref: {trace_id}).",
-              "trace_id": trace_id,
-          },
-      )
-
-    remaining = await _list_session_pending(user.user_id, body.session_id)
-    reply, tool_results = _extract_reply_and_tools(events, pending_confirmations=remaining)
-    tool_errors: list[str] = []
-    for tr in tool_results:
-      resp_obj = tr.get("response") or {}
-      st_val = str(resp_obj.get("status", "")).lower()
-      if st_val == "error" or (body.confirmed and st_val == "rejected"):
-        tool_errors.append(
-            str(resp_obj.get("error") or resp_obj.get("detail") or f"Tool {tr.get('tool')} failed.")
-        )
-
-    ok = len(tool_errors) == 0
-    return JSONResponse(
-        status_code=status.HTTP_200_OK,
-        content={
-            "ok": ok,
-            "error": PiiRedactor.scrub_text(tool_errors[0]) if tool_errors else None,
-            "session_id": body.session_id,
-            "confirmed": body.confirmed,
-            "reply": PiiRedactor.scrub_text(reply),
-            "pending_confirmations": remaining,
-            "tool_results": tool_results,
-        },
-    )
 
   return api
 

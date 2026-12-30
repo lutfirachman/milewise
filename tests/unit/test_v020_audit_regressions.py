@@ -9,7 +9,11 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from app.agent import OdometerPhotoExtraction, normalize_odometer_photo_extraction
+from app.agent import (
+    OdometerPhotoExtraction,
+    extract_pending_confirmations,
+    normalize_odometer_photo_extraction,
+)
 from app.models.schemas import (
     ConflictError,
     InvalidImageError,
@@ -354,3 +358,117 @@ async def test_policy_plugin_allows_draft_response_without_persisting_calc_flag(
   )
   assert blocked_resp is not None
   assert blocked_resp.content.parts[0].text == FALLBACK_UNGROUNDED_MATH_MESSAGE
+
+
+async def test_v021_confirmation_hints_budget_fields_and_routing_rule(
+    sqlite_repo: SqliteLedgerRepository,
+) -> None:
+  """R2 & R4: replace raw ADK confirmation hints, compute remaining budget, enforce Flash routing."""
+  raw_adk_hint = (
+      "Please approve or reject the tool call save_lease_contract() by responding with a "
+      "FunctionResponse with an expected ToolConfirmation payload."
+  )
+  ev_lease = SimpleNamespace(
+      invocation_id="inv_lease",
+      actions=SimpleNamespace(
+          requested_tool_confirmations={
+              "orig_1": SimpleNamespace(hint=raw_adk_hint, payload={}),
+          }
+      ),
+      content=SimpleNamespace(
+          parts=[
+              SimpleNamespace(
+                  function_call=SimpleNamespace(
+                      id="conf_1",
+                      name="adk_request_confirmation",
+                      args={
+                          "originalFunctionCall": {
+                              "id": "orig_1",
+                              "name": "save_lease_contract",
+                              "args": {
+                                  "vehicle_name": "2028 Example EV (alex@example.com)",
+                                  "start_date": "2026-12-30",
+                                  "end_date": "2028-12-29",
+                                  "total_miles_allowed": 20_000,
+                                  "excess_mile_rate_usd": 0.3,
+                              },
+                          },
+                          "toolConfirmation": {"hint": raw_adk_hint, "payload": {}},
+                      },
+                  )
+              )
+          ]
+      ),
+  )
+  ev_trip = SimpleNamespace(
+      invocation_id="inv_trip",
+      actions=SimpleNamespace(requested_tool_confirmations={}),
+      content=SimpleNamespace(
+          parts=[
+              SimpleNamespace(
+                  function_call=SimpleNamespace(
+                      id="conf_2",
+                      name="adk_request_confirmation",
+                      args={
+                          "originalFunctionCall": {
+                              "id": "orig_2",
+                              "name": "add_planned_trip",
+                              "args": {
+                                  "title": "Yosemite",
+                                  "trip_miles": 380,
+                                  "planned_date": "2027-01-19",
+                              },
+                          },
+                          "toolConfirmation": {
+                              "hint": "Respond with FunctionResponse and ToolConfirmation",
+                              "payload": {},
+                          },
+                      },
+                  )
+              )
+          ]
+      ),
+  )
+
+  pending = extract_pending_confirmations([ev_lease, ev_trip])
+  assert len(pending) == 2
+  for item in pending:
+    assert "FunctionResponse" not in item["hint"]
+    assert "ToolConfirmation" not in item["hint"]
+    assert "\u2014" not in item["hint"]
+  assert "20,000 mi" in pending[0]["hint"]
+  assert "$0.30/mi" in pending[0]["hint"]
+  assert "[REDACTED_EMAIL]" in pending[0]["hint"]
+  assert "Yosemite (380 mi on 2027-01-19)" in pending[1]["hint"]
+
+  # R4: deterministic remaining miles and monthly/daily budget fields + prompt routing rule
+  today = date(2026, 12, 30)
+  svc = LedgerService(sqlite_repo, today_provider=lambda: today)
+  saved = await svc.save_contract(
+      "u_budget",
+      LeaseContractInput(
+          vehicle_name="2027 Budget EV",
+          start_date=today - timedelta(days=100),
+          end_date=today + timedelta(days=630),
+          duration_months=24,
+          total_miles_allowed=24_000,
+          excess_mile_rate_usd=0.25,
+          start_odometer=0,
+      ),
+  )
+  await svc.record_reading(
+      "u_budget",
+      OdometerEntryInput(
+          contract_id=saved.contract_id,
+          reading_miles=3_300,
+          reading_date=today,
+      ),
+  )
+  proj = await svc.calculate_projection("u_budget", saved.contract_id, as_of_date=today)
+  assert proj.remaining_miles_allowed == 20_700.0
+  assert proj.remaining_daily_budget_miles == round(20_700.0 / 630, 2)
+  assert proj.remaining_monthly_budget_miles == round(20_700.0 / (630 / 30.4375), 2)
+
+  concierge_prompt = build_concierge_instruction("America/Los_Angeles")
+  assert "do NOT delegate these to" in concierge_prompt
+  assert "calculate_mileage_projection" in concierge_prompt

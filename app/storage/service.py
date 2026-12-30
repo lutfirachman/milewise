@@ -241,6 +241,13 @@ def compute_projection_from_state(
   projected_end = baseline_projected + future_planned
   overage_miles = max(0.0, projected_end - contract.total_miles_allowed)
   overage_cost = overage_miles * contract.excess_mile_rate_usd
+  remaining_miles_allowed = max(0.0, float(contract.total_miles_allowed - miles_driven))
+  remaining_daily_budget = (
+      (remaining_miles_allowed / remaining_days) if remaining_days > 0 else 0.0
+  )
+  remaining_monthly_budget = (
+      (remaining_miles_allowed / (remaining_days / 30.4375)) if remaining_days > 0 else 0.0
+  )
 
   if not ordered:
     status = "over_cap" if future_planned > contract.total_miles_allowed else "on_track"
@@ -271,6 +278,9 @@ def compute_projection_from_state(
       days_since_last_reading=days_since_last,
       readings_count=len(ordered),
       notice=notice,
+      remaining_miles_allowed=round(remaining_miles_allowed, 2),
+      remaining_daily_budget_miles=round(remaining_daily_budget, 2),
+      remaining_monthly_budget_miles=round(remaining_monthly_budget, 2),
   )
 
 

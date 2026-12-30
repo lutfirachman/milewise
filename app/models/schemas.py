@@ -208,6 +208,9 @@ class MileageProjection(BaseModel):
   days_since_last_reading: int
   readings_count: int
   notice: str = ""
+  remaining_miles_allowed: float = 0.0
+  remaining_daily_budget_miles: float = 0.0
+  remaining_monthly_budget_miles: float = 0.0
 
 
 class TripImpactComparison(BaseModel):

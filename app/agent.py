@@ -531,6 +531,88 @@ async def extract_odometer_photo_ephemeral(
   return normalize_odometer_photo_extraction(parsed)
 
 
+def is_raw_adk_confirmation_text(text: str) -> bool:
+  """Return True when text contains raw ADK internal confirmation instructions."""
+  lowered = text.lower()
+  return "functionresponse" in lowered or "toolconfirmation" in lowered
+
+
+def _as_optional_int(value: Any) -> int | None:
+  if value is None or isinstance(value, bool):
+    return None
+  try:
+    return int(value)
+  except (TypeError, ValueError):
+    return None
+
+
+def _as_optional_float(value: Any) -> float | None:
+  if value is None or isinstance(value, bool):
+    return None
+  try:
+    return float(value)
+  except (TypeError, ValueError):
+    return None
+
+
+def format_confirmation_hint(
+    tool_name: str,
+    args: dict[str, Any],
+    raw_hint: str = "",
+) -> str:
+  """Format a concise, ASCII-only human confirmation summary from tool arguments."""
+  cleaned_raw = raw_hint.strip()
+  if cleaned_raw and not is_raw_adk_confirmation_text(cleaned_raw):
+    return PiiRedactor.scrub_text(cleaned_raw)
+
+  if tool_name == "save_lease_contract":
+    vehicle = str(args.get("vehicle_name") or "lease contract").strip()
+    start_date = str(args.get("start_date") or "").strip()
+    end_date = str(args.get("end_date") or "").strip()
+    miles_val = _as_optional_int(args.get("total_miles_allowed"))
+    rate_val = _as_optional_float(args.get("excess_mile_rate_usd"))
+    details: list[str] = []
+    if start_date and end_date:
+      details.append(f"{start_date} to {end_date}")
+    if miles_val is not None:
+      details.append(f"{miles_val:,} mi")
+    if rate_val is not None:
+      details.append(f"${rate_val:.2f}/mi")
+    suffix = f" ({', '.join(details)})" if details else ""
+    hint_text = f"Confirm saving lease: {vehicle}{suffix}"
+  elif tool_name == "add_planned_trip":
+    title = str(args.get("title") or "planned trip").strip()
+    trip_miles = _as_optional_int(args.get("trip_miles"))
+    planned_date = str(args.get("planned_date") or "").strip()
+    parts: list[str] = []
+    if trip_miles is not None:
+      parts.append(f"{trip_miles:,} mi")
+    if planned_date:
+      parts.append(f"on {planned_date}")
+    suffix = f" ({' '.join(parts)})" if parts else ""
+    hint_text = f"Confirm adding planned trip: {title}{suffix}"
+  elif tool_name == "void_or_correct_odometer_reading":
+    target_id = str(args.get("target_reading_id") or "reading").strip()
+    reason = str(args.get("reason") or "user correction").strip()
+    corr_miles = _as_optional_int(args.get("corrected_miles"))
+    corr_part = f", corrected to {corr_miles:,} mi" if corr_miles is not None else ""
+    hint_text = f"Confirm voiding odometer reading {target_id} (reason: {reason}{corr_part})"
+  elif tool_name == "record_odometer_reading":
+    miles_val = _as_optional_int(args.get("reading_miles"))
+    reading_date = str(args.get("reading_date") or "").strip()
+    parts = []
+    if miles_val is not None:
+      parts.append(f"{miles_val:,} mi")
+    if reading_date:
+      parts.append(f"on {reading_date}")
+    detail = " ".join(parts) if parts else "checkpoint"
+    hint_text = f"Confirm odometer reading: {detail}"
+  else:
+    hint_text = f"Confirm executing {tool_name or 'action'}"
+
+  return PiiRedactor.scrub_text(hint_text)
+
+
 def extract_pending_confirmations(events: list[Any]) -> list[dict[str, Any]]:
   """Extract structured confirmation requests strictly from stored session/event payloads."""
   pending: list[dict[str, Any]] = []
@@ -551,15 +633,17 @@ def extract_pending_confirmations(events: list[Any]) -> list[dict[str, Any]]:
       tc_dict = dict(tc_raw) if isinstance(tc_raw, dict) else {}
       tool_conf = confirm_map.get(orig_id)
       payload = tc_dict.get("payload") or getattr(tool_conf, "payload", None) or {}
-      hint = tc_dict.get("hint") or getattr(tool_conf, "hint", "") or ""
+      raw_hint = tc_dict.get("hint") or getattr(tool_conf, "hint", "") or ""
+      tool_name = str(orig_fc.get("name", ""))
+      scrubbed_args = PiiRedactor.scrub_dict(dict(orig_fc.get("args") or {}))
       pending.append(
           {
               "approval_id": fc.id,
               "invocation_id": ev.invocation_id,
               "original_function_call_id": orig_id,
-              "tool_name": orig_fc.get("name", ""),
-              "args": PiiRedactor.scrub_dict(dict(orig_fc.get("args") or {})),
-              "hint": PiiRedactor.scrub_text(hint),
+              "tool_name": tool_name,
+              "args": scrubbed_args,
+              "hint": format_confirmation_hint(tool_name, scrubbed_args, str(raw_hint)),
               "payload": PiiRedactor.scrub_dict(dict(payload) if isinstance(payload, dict) else {}),
           }
       )

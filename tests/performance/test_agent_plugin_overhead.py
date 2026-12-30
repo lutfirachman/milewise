@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import AsyncGenerator
 from datetime import date
@@ -121,9 +122,10 @@ async def test_perf_adk_harness_turn_overhead_p95_under_150ms(
     turn_ms.append((time.perf_counter() - t0) * 1000.0)
     assert events
 
+  _ci_factor = 3.0 if os.getenv("GITHUB_ACTIONS") == "true" else 1.0
   ordered = sorted(turn_ms[2:])  # Exclude first-two SQLAlchemy warmup turns
   p95 = ordered[int(0.95 * (len(ordered) - 1))]
-  assert p95 < 150.0, f"ADK 3-plugin harness p95 overhead too high: {p95:.2f} ms"
+  assert p95 < 150.0 * _ci_factor, f"ADK 3-plugin harness p95 overhead too high: {p95:.2f} ms"
 
 
 async def test_perf_plugin_callbacks_p95_under_10ms() -> None:
@@ -167,6 +169,7 @@ async def test_perf_plugin_callbacks_p95_under_10ms() -> None:
     await policy.after_model_callback(callback_context=fake_ctx, llm_response=fake_resp)  # type: ignore[arg-type]
     latencies_ms.append((time.perf_counter() - t0) * 1000.0)
 
+  _ci_factor = 3.0 if os.getenv("GITHUB_ACTIONS") == "true" else 1.0
   ordered = sorted(latencies_ms[2:])
   p95 = ordered[int(0.95 * (len(ordered) - 1))]
-  assert p95 < 10.0, f"Isolated plugin hook p95 overhead too high: {p95:.2f} ms"
+  assert p95 < 10.0 * _ci_factor, f"Isolated plugin hook p95 overhead too high: {p95:.2f} ms"

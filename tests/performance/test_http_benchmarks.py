@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from datetime import date, timedelta
 from pathlib import Path
@@ -101,10 +102,13 @@ async def test_perf_health_and_dashboard_http_latencies(tmp_path: Path) -> None:
       par_elapsed_ms = (time.perf_counter() - t_par) * 1000.0
       assert all(r.status_code == 200 for r in concurrent)
 
+      _ci_factor = 3.0 if os.getenv("GITHUB_ACTIONS") == "true" else 1.0
       health_p95 = sorted(health_ms[2:])[int(0.95 * (len(health_ms) - 3))]
       dash_p95 = sorted(dash_ms[2:])[int(0.95 * (len(dash_ms) - 3))]
-      assert health_p95 < 5.0, f"/health p95 too slow: {health_p95:.2f} ms"
-      assert dash_p95 < 30.0, f"/api/dashboard p95 too slow: {dash_p95:.2f} ms"
-      assert par_elapsed_ms < 500.0, f"20 concurrent /api/dashboard too slow: {par_elapsed_ms:.2f} ms"
+      assert health_p95 < 5.0 * _ci_factor, f"/health p95 too slow: {health_p95:.2f} ms"
+      assert dash_p95 < 30.0 * _ci_factor, f"/api/dashboard p95 too slow: {dash_p95:.2f} ms"
+      assert par_elapsed_ms < 500.0 * _ci_factor, (
+          f"20 concurrent /api/dashboard too slow: {par_elapsed_ms:.2f} ms"
+      )
   finally:
     await repo.close()

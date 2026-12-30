@@ -24,4 +24,4 @@ Structured index of architecture plans, user guides, visual captures, and verifi
 
 | Document | Version | Status | Summary |
 | --- | --- | --- | --- |
-| [REPORT-20261230-milewise-release-v1.0.0.md](reports/REPORT-20261230-milewise-release-v1.0.0.md) | `v0.2.1` | `COMPLETE` | Release readiness matrix covering pytest (`60 passed, 2 skipped`), ruff/ty, live ADK evals (`6/6`), live robustness harnesses (`39/39` + `15/15` + `28/29` w/ `200, 200` concurrency & `<9s` budget routing), vision smoke tests, `5×2` Light/Dark Playwright E2E, Terraform validation, and security controls |
+| [REPORT-20261230-milewise-release-v1.0.0.md](reports/REPORT-20261230-milewise-release-v1.0.0.md) | `v0.2.1` | `COMPLETE` | Release readiness matrix covering pytest (`60 passed, 2 skipped`), ruff/ty, live ADK evals (`6/6`), **Iterations 1–4 signed-off robustness audit (`97/97`: `39/39` + `15/15` + `29/29` + `14/14`)**, vision smoke tests, `5×2` Light/Dark Playwright E2E, Terraform validation, and `v0.3` `P3` backlog (`B1`–`B3`) |

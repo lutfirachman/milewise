@@ -3,115 +3,233 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MileWise — Lease Mileage Concierge</title>
+  <title>MileWise: Lease Mileage Concierge</title>
   <link rel="stylesheet" href="/static/styles.css?v=__APP_VERSION__" />
 </head>
 <body data-authenticated="__AUTHENTICATED__">
   <div class="app-shell">
     <header class="topbar">
       <div class="brand-group">
-        <h1 class="brand-title">MileWise</h1>
-        <span id="env-version-badge" class="badge">v__APP_VERSION__</span>
-        <span id="env-mode-badge" class="badge">__APP_ENV__</span>
-        <span id="contract-badge" class="badge">Loading contract...</span>
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 28 28" fill="none">
+            <path d="M5 20A11 11 0 1 1 23 20" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+            <path d="M14 14L19.5 9.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+            <circle cx="14" cy="14" r="2.2" fill="currentColor" />
+          </svg>
+        </span>
+        <div class="brand-copy">
+          <div class="brand-row">
+            <h1 class="brand-title">MileWise</h1>
+            <span id="env-version-badge" class="badge">v__APP_VERSION__</span>
+            <span id="env-mode-badge" class="badge">__APP_ENV__</span>
+          </div>
+          <span id="contract-badge" class="brand-sub">Loading contract...</span>
+        </div>
       </div>
-      <nav class="nav-actions" aria-label="Primary actions">
+
+      <nav class="tab-strip" aria-label="Primary workspace views">
+        <button type="button" class="tab-btn tab-btn-active" id="tab-btn-dashboard" aria-pressed="true">Overview</button>
+        <button type="button" class="tab-btn" id="tab-btn-upload" aria-pressed="false">Add Lease</button>
+        <button type="button" class="tab-btn" id="tab-btn-guide" aria-pressed="false">User Guide</button>
+      </nav>
+
+      <div class="nav-actions">
         <label class="sr-only" for="contract-select">Active contract</label>
         <select id="contract-select" class="select-ctrl" hidden></select>
-        <span class="badge" id="user-badge">Checking session...</span>
+        <button type="button" class="btn btn-quiet" id="theme-toggle-btn" aria-pressed="false" title="Switch color theme">Night Drive</button>
+        <span class="badge badge-user" id="user-badge">Checking session...</span>
         <a id="sign-in-link" class="btn btn-primary" href="/auth/login" hidden>Sign In</a>
-        <button type="button" class="btn" id="sign-out-btn" hidden>Sign Out</button>
-        <button type="button" class="btn btn-tab-active" id="tab-btn-dashboard" aria-pressed="true">Overview &amp; Ledger</button>
-        <button type="button" class="btn" id="tab-btn-upload" aria-pressed="false">Upload Contract</button>
-        <button type="button" class="btn" id="tab-btn-guide" aria-pressed="false">&#128214; User Guide</button>
+        <button type="button" class="btn btn-quiet" id="sign-out-btn" hidden>Sign Out</button>
         <button type="button" class="btn btn-primary" id="open-log-btn">Log Odometer</button>
-      </nav>
+      </div>
     </header>
 
     <section id="auth-gate" class="card auth-card" hidden aria-labelledby="auth-heading">
-      <h2 id="auth-heading" class="card-title">Sign in to access your MileWise Lease Ledger</h2>
-      <p class="kpi-sub">Your lease contracts, odometer check-ins, and AI concierge sessions are isolated per authenticated account.</p>
+      <div class="auth-eyebrow">Lease Telemetry &amp; Decision Workbench</div>
+      <h2 id="auth-heading" class="auth-title">Track every lease mile, catch anomalies before they lock, and model buyout vs. turn-in cleanly.</h2>
+      <p class="kpi-sub">Your lease contracts, odometer ledger, and agent sessions stay isolated to your authenticated Google account.</p>
       <div class="hitl-actions">
         <a class="btn btn-primary" id="auth-gate-btn" href="/auth/login">Sign In with MileWise</a>
+        <button type="button" class="btn" id="auth-guide-btn">Preview User Guide</button>
       </div>
     </section>
 
     <div id="status-toast" class="banner banner-info" hidden role="status" aria-live="polite">
       <span id="status-toast-text"></span>
-      <button type="button" class="btn" id="status-toast-close">Dismiss</button>
+      <button type="button" class="btn btn-sm" id="status-toast-close">Dismiss</button>
     </div>
 
     <div id="stale-banner" class="banner" hidden role="status">
       <span id="stale-banner-text">Stale odometer alert.</span>
       <div class="hitl-actions">
-        <button type="button" class="btn" id="stale-checkin-btn">Update Now</button>
-        <button type="button" class="btn" id="stale-dismiss-btn">Dismiss</button>
+        <button type="button" class="btn btn-sm" id="stale-checkin-btn">Update Now</button>
+        <button type="button" class="btn btn-sm btn-quiet" id="stale-dismiss-btn">Dismiss</button>
       </div>
     </div>
 
     <main id="panel-dashboard" hidden>
       <section id="empty-contract-card" class="card empty-card" hidden>
         <h2 class="card-title">No lease contract saved yet</h2>
-        <p class="kpi-sub">Upload a lease PDF or enter contract terms in the Upload Contract tab to begin mileage tracking.</p>
+        <p class="kpi-sub">Drop your dealer PDF or enter lease terms manually in Add Lease to activate live pacing, burn-down curves, and buyout comparisons.</p>
         <div class="hitl-actions">
-          <button type="button" class="btn btn-primary" id="empty-goto-upload-btn">Go to Upload Contract</button>
+          <button type="button" class="btn btn-primary" id="empty-goto-upload-btn">Add First Lease</button>
         </div>
       </section>
 
       <div id="dashboard-content">
-        <section class="kpi-grid" aria-label="Lease summary KPIs">
-          <article class="card">
-            <div class="kpi-label">Miles Driven / Allowance</div>
-            <div class="kpi-value" id="kpi-driven">--</div>
-            <div class="kpi-sub" id="kpi-driven-sub">--</div>
+        <section class="hero-band" aria-label="Mileage cockpit and decision workbench">
+          <article class="card hero-telemetry-card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title" id="hero-vehicle-title">Contract Mileage Pace</h2>
+                <p class="kpi-sub" id="hero-contract-dates">Loading schedule...</p>
+              </div>
+              <span id="hero-pace-badge" class="badge badge-ok">On Track</span>
+            </div>
+
+            <div class="gauge-stage">
+              <svg id="mileage-gauge-svg" class="gauge-svg" viewBox="0 0 320 185" role="img" aria-label="Semi-arc mileage allowance utilization gauge"></svg>
+              <div class="gauge-readout">
+                <div class="gauge-eyebrow">Driven vs. Allowance</div>
+                <div class="kpi-value gauge-main-value" id="kpi-driven">--</div>
+                <div class="kpi-sub" id="kpi-driven-sub">--</div>
+              </div>
+            </div>
+
+            <div class="telemetry-strip">
+              <div class="telemetry-cell">
+                <div class="kpi-label">Trailing Pace vs. Budget</div>
+                <div class="telemetry-val" id="kpi-pace">--</div>
+                <div class="kpi-sub" id="kpi-pace-sub">--</div>
+              </div>
+              <div class="telemetry-cell">
+                <div class="kpi-label">Projected Maturity Total</div>
+                <div class="telemetry-val" id="kpi-projected">--</div>
+                <div class="kpi-sub" id="kpi-projected-sub">--</div>
+              </div>
+              <div class="telemetry-cell">
+                <div class="kpi-label">Estimated Turn-In Cost</div>
+                <div class="telemetry-val" id="kpi-lease-end">--</div>
+                <div class="kpi-sub" id="kpi-lease-end-sub">--</div>
+              </div>
+            </div>
           </article>
-          <article class="card">
-            <div class="kpi-label">Trailing Pace vs. Budget</div>
-            <div class="kpi-value" id="kpi-pace">--</div>
-            <div class="kpi-sub" id="kpi-pace-sub">--</div>
-          </article>
-          <article class="card">
-            <div class="kpi-label">Projected End Miles</div>
-            <div class="kpi-value" id="kpi-projected">--</div>
-            <div class="kpi-sub" id="kpi-projected-sub">--</div>
-          </article>
-          <article class="card">
-            <div class="kpi-label">Lease-End Estimate (Informational)</div>
-            <div class="kpi-value" id="kpi-lease-end">--</div>
-            <div class="kpi-sub" id="kpi-lease-end-sub">--</div>
-          </article>
+
+          <section class="card workbench-card" aria-labelledby="workbench-heading">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title" id="workbench-heading">Quick Log &amp; What-If Workbench</h2>
+                <p class="kpi-sub">Check in today's odometer or test how trips and market value change lease-end math.</p>
+              </div>
+            </div>
+
+            <form id="quick-odo-form" class="quick-odo-bar" aria-label="Quick odometer check-in">
+              <label class="field-inline">
+                <span>Odometer (mi)</span>
+                <input id="quick-odo-miles" type="number" min="0" max="999999" placeholder="e.g. 14250" required />
+              </label>
+              <label class="field-inline">
+                <span>Date</span>
+                <input id="quick-odo-date" type="date" required />
+              </label>
+              <button type="submit" class="btn btn-primary" id="quick-odo-btn">Check In</button>
+            </form>
+
+            <div class="whatif-box">
+              <div class="whatif-head">
+                <label for="whatif-trip-slider"><strong>Road-Trip Simulator</strong>: <span id="whatif-trip-val" class="tabular-num">+0 mi</span></label>
+                <span id="whatif-trip-cost" class="badge badge-ok tabular-num">+$0 est. excess</span>
+              </div>
+              <input id="whatif-trip-slider" class="range-slider" type="range" min="0" max="5000" step="50" value="0" />
+              <div class="whatif-subrow">
+                <span class="kpi-sub">What-if projected end: <strong id="whatif-projected-end" class="tabular-num">--</strong></span>
+                <div class="hitl-actions">
+                  <button type="button" class="btn btn-sm" id="whatif-add-trip-btn" disabled>Save Trip</button>
+                  <button type="button" class="btn btn-sm btn-quiet" id="whatif-ask-chat-btn">Compare vs. Rental</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="matrix-block">
+              <div class="matrix-inputs">
+                <label>Est. Market ($)
+                  <input id="whatif-market-input" type="number" min="0" step="250" />
+                </label>
+                <label>Pre-Buy ($/mi)
+                  <input id="whatif-prebuy-input" type="number" min="0" max="5" step="0.01" />
+                </label>
+                <label>Sales Tax (%)
+                  <input id="whatif-tax-input" type="number" min="0" max="20" step="0.25" value="8.5" />
+                </label>
+              </div>
+              <div class="table-wrap">
+                <table class="matrix-table" aria-label="Lease-end options comparison">
+                  <thead>
+                    <tr>
+                      <th>Lease-End Option</th>
+                      <th>Net Outlay</th>
+                      <th>Comparison Note</th>
+                    </tr>
+                  </thead>
+                  <tbody id="decision-matrix-body"></tbody>
+                </table>
+              </div>
+              <p class="matrix-disclaimer">Informational estimate only; verify payoff quotes and tax rules with your lessor before transacting.</p>
+            </div>
+          </section>
+        </section>
+
+        <section class="card chart-card" aria-labelledby="chart-heading">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" id="chart-heading">Will I finish under my mileage cap?</h2>
+              <p class="kpi-sub">Hover or focus points to inspect recorded check-ins, linear pace, confirmed trips, and your What-If slider delta.</p>
+            </div>
+            <div class="chart-controls">
+              <div class="filter-bar" role="group" aria-label="Toggle chart series">
+                <button type="button" class="pill pill-series" data-series="allowance" aria-pressed="true"><span class="swatch swatch-allowance" aria-hidden="true"></span>Allowance</button>
+                <button type="button" class="pill pill-series" data-series="actual" aria-pressed="true"><span class="swatch swatch-actual" aria-hidden="true"></span>Actual</button>
+                <button type="button" class="pill pill-series" data-series="baseline" aria-pressed="true"><span class="swatch swatch-baseline" aria-hidden="true"></span>Baseline</button>
+                <button type="button" class="pill pill-series" data-series="planned" aria-pressed="true"><span class="swatch swatch-planned" aria-hidden="true"></span>Planned</button>
+                <button type="button" class="pill pill-series" data-series="whatif" aria-pressed="true"><span class="swatch swatch-whatif" aria-hidden="true"></span>What-If</button>
+              </div>
+              <span id="chart-delta-badge" class="badge">On track</span>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <svg id="burn-down-svg" class="chart-svg" viewBox="0 0 760 270" role="img" aria-label="Interactive lease burn-down chart comparing allowance against actual check-ins, baseline projection, planned trips, and what-if slider"></svg>
+            <div id="chart-tooltip" class="chart-tooltip" hidden role="status"></div>
+          </div>
         </section>
 
         <div class="workspace-grid">
           <div class="stack-col">
-            <section class="card" aria-labelledby="chart-heading">
-              <div class="card-header">
-                <h2 class="card-title" id="chart-heading">Actual vs. Allowance Burn-Down</h2>
-                <span id="chart-delta-badge" class="badge">On track</span>
-              </div>
-              <div class="chart-wrap">
-                <svg id="burn-down-svg" class="chart-svg" viewBox="0 0 720 250" role="img" aria-label="Lease burn-down chart comparing allowance against projected baseline and planned trips"></svg>
-              </div>
-            </section>
-
             <section class="card" aria-labelledby="ledger-heading">
               <div class="card-header">
-                <h2 class="card-title" id="ledger-heading">Odometer Ledger</h2>
-                <div class="filter-bar" role="group" aria-label="Filter odometer readings">
-                  <button type="button" class="pill" data-filter="all" aria-pressed="true">All</button>
-                  <button type="button" class="pill" data-filter="active" aria-pressed="false">Active</button>
-                  <button type="button" class="pill" data-filter="anomalous" aria-pressed="false">Anomalous</button>
-                  <button type="button" class="pill" data-filter="voided" aria-pressed="false">Voided</button>
+                <div class="ledger-title-group">
+                  <h2 class="card-title" id="ledger-heading">Odometer Ledger</h2>
+                  <span id="ledger-count-badge" class="badge">0 entries</span>
+                </div>
+                <div class="ledger-toolbar">
+                  <label class="sr-only" for="ledger-search">Search notes or dates</label>
+                  <input id="ledger-search" class="search-ctrl" type="search" placeholder="Filter notes or dates..." />
+                  <div class="filter-bar" role="group" aria-label="Filter odometer readings">
+                    <button type="button" class="pill" data-filter="all" aria-pressed="true">All</button>
+                    <button type="button" class="pill" data-filter="active" aria-pressed="false">Active</button>
+                    <button type="button" class="pill" data-filter="anomalous" aria-pressed="false">Anomalous</button>
+                    <button type="button" class="pill" data-filter="voided" aria-pressed="false">Voided</button>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-quiet" id="expand-all-notes-btn" aria-pressed="false">Expand All Notes</button>
                 </div>
               </div>
-              <div class="table-wrap">
+              <div class="table-wrap table-scroll">
                 <table>
                   <thead>
                     <tr>
-                      <th><button type="button" data-sort="date">Date</button></th>
-                      <th><button type="button" data-sort="miles">Odometer</button></th>
-                      <th><button type="button" data-sort="delta">Delta</button></th>
-                      <th><button type="button" data-sort="pace">Pace (mi/day)</button></th>
+                      <th><button type="button" data-sort="date">Date <span class="sort-ind" id="sort-ind-date"></span></button></th>
+                      <th><button type="button" data-sort="miles">Odometer <span class="sort-ind" id="sort-ind-miles"></span></button></th>
+                      <th><button type="button" data-sort="delta">Delta <span class="sort-ind" id="sort-ind-delta"></span></button></th>
+                      <th><button type="button" data-sort="pace">Pace <span class="sort-ind" id="sort-ind-pace"></span></button></th>
                       <th>Status</th>
                       <th>Notes &amp; Audit</th>
                     </tr>
@@ -124,7 +242,7 @@
             <section class="card" aria-labelledby="trips-heading">
               <div class="card-header">
                 <h2 class="card-title" id="trips-heading">Confirmed Planned Trips</h2>
-                <span id="trips-total-badge" class="badge">0 mi scheduled</span>
+                <span id="trips-total-badge" class="badge tabular-num">0 mi scheduled</span>
               </div>
               <div id="trips-list" class="trips-list"></div>
               <form id="trip-form" class="chat-form" aria-label="Add planned trip">
@@ -139,16 +257,33 @@
             </section>
           </div>
 
-          <aside class="card" aria-labelledby="concierge-heading">
+          <aside class="card concierge-card" aria-labelledby="concierge-heading">
             <div class="card-header">
-              <h2 class="card-title" id="concierge-heading">Concierge &amp; Approvals</h2>
-              <span class="badge">ADK Multi-Agent</span>
+              <div>
+                <h2 class="card-title" id="concierge-heading">Concierge &amp; Approvals</h2>
+                <p class="kpi-sub">Deterministic ADK tool execution with approval gates for mutations.</p>
+              </div>
             </div>
+
             <div id="hitl-container" aria-live="polite"></div>
+
+            <div class="starter-row" aria-label="Quick concierge prompts">
+              <button type="button" class="pill pill-prompt" data-chat-prompt="Compare turn-in vs. pre-buy vs. lease buyout with my current numbers.">Turn-In vs. Buyout</button>
+              <button type="button" class="pill pill-prompt" data-chat-prompt="Simulate a 600 mile round trip vs. renting for $240.">Simulate 600 mi Trip</button>
+              <button type="button" class="pill pill-prompt" data-chat-prompt="Am I on pace to stay under my contracted mileage allowance?">Pace Audit</button>
+              <button type="button" class="pill pill-prompt" data-chat-prompt="Draft a lessor inquiry email requesting early mileage bundle pricing.">Draft Lessor Email</button>
+            </div>
+
             <div class="chat-list" id="chat-list" aria-live="polite"></div>
+
+            <div id="chat-typing" class="chat-typing" hidden role="status" aria-live="polite">
+              <span class="typing-dot"></span>
+              <span>Concierge is checking deterministic lease math...</span>
+            </div>
+
             <form class="chat-form" id="chat-form">
               <label for="chat-input" class="sr-only">Ask MileWise concierge</label>
-              <input id="chat-input" type="text" placeholder="Ask about a trip, buyout, or odometer log..." required />
+              <input id="chat-input" type="text" placeholder="Ask about a trip, buyout, or log 14,500 mi..." required />
               <button type="submit" class="btn btn-primary" id="chat-submit-btn">Send</button>
             </form>
           </aside>
@@ -156,68 +291,104 @@
       </div>
     </main>
 
-    <section id="panel-upload" class="card" hidden aria-labelledby="upload-heading">
+    <section id="panel-upload" class="card upload-studio" hidden aria-labelledby="upload-heading">
       <div class="card-header">
-        <h2 class="card-title" id="upload-heading">Upload Lease Contract PDF &amp; Confirm Terms</h2>
-        <span class="badge">Ephemeral Parse (Never Stored)</span>
+        <div>
+          <h2 class="card-title" id="upload-heading">Add Lease Contract</h2>
+          <p class="kpi-sub">Drop a digital dealer PDF (up to 5 MB, 25 pages) for ephemeral in-memory extraction, or enter fields directly below.</p>
+        </div>
+        <span class="badge badge-ok">PDF Bytes Discarded Immediately</span>
       </div>
-      <p class="kpi-sub">Upload a digital PDF (&le; 5 MB, &le; 25 pages) to extract terms in memory, or enter contract terms manually below for HITL confirmation.</p>
-      <form id="pdf-extract-form" class="chat-form">
-        <label class="sr-only" for="pdf-file">Choose lease PDF file</label>
-        <input id="pdf-file" type="file" accept="application/pdf,.pdf" required />
-        <button type="submit" class="btn btn-primary" id="pdf-extract-btn">Extract Terms (In-Memory)</button>
+
+      <form id="pdf-extract-form" class="upload-step-box">
+        <label id="pdf-dropzone" class="dropzone" for="pdf-file">
+          <strong class="dropzone-title">Drop lease PDF here or click to browse</strong>
+          <span class="kpi-sub" id="pdf-file-meta">Supports digital dealer &amp; e-signed contracts (.pdf). Raw files are never written to disk or sessions.</span>
+          <input id="pdf-file" type="file" accept="application/pdf,.pdf" required />
+        </label>
+        <div class="upload-actions">
+          <button type="submit" class="btn btn-primary" id="pdf-extract-btn">Extract Terms in Memory</button>
+          <div id="pdf-extract-status" class="kpi-sub" aria-live="polite"></div>
+        </div>
       </form>
-      <div id="pdf-extract-status" class="kpi-sub" aria-live="polite"></div>
-      <form id="contract-save-form" class="form-grid contract-grid">
-        <label>Vehicle Name
-          <input id="c-vehicle" type="text" placeholder="2026 Civic Touring" required />
-        </label>
-        <label>Start Date
-          <input id="c-start-date" type="date" required />
-        </label>
-        <label>End Date
-          <input id="c-end-date" type="date" required />
-        </label>
-        <label>Duration (Months)
-          <input id="c-months" type="number" min="1" max="84" value="36" required />
-        </label>
-        <label>Total Miles Allowed
-          <input id="c-miles" type="number" min="1" max="500000" value="36000" required />
-        </label>
-        <label>Excess Rate ($/mi)
-          <input id="c-rate" type="number" step="0.01" min="0" max="10" value="0.25" required />
-        </label>
-        <label>Start Odometer
-          <input id="c-start-odo" type="number" min="0" max="200000" value="50" required />
-        </label>
-        <label>Residual Value ($)
-          <input id="c-residual" type="number" step="0.01" min="0" value="24000" />
-        </label>
-        <label>Disposition Fee ($)
-          <input id="c-disp" type="number" step="0.01" min="0" value="395" />
-        </label>
-        <label>Purchase Option Fee ($)
-          <input id="c-buyout-fee" type="number" step="0.01" min="0" value="300" />
-        </label>
-        <div class="hitl-actions form-span">
+
+      <div id="contract-preview-strip" class="preview-strip">
+        <span>Live allowance preview: <strong id="preview-annual-rate" class="tabular-num">12,000 mi/yr</strong></span>
+        <span>Daily budget: <strong id="preview-daily-rate" class="tabular-num">32.88 mi/day</strong></span>
+      </div>
+
+      <form id="contract-save-form" class="contract-groups">
+        <fieldset class="field-group">
+          <legend>Vehicle &amp; Mileage Schedule</legend>
+          <div class="form-grid contract-grid">
+            <label>Vehicle Name
+              <input id="c-vehicle" type="text" placeholder="2026 Civic Touring" required />
+            </label>
+            <label>Start Date
+              <input id="c-start-date" type="date" required />
+            </label>
+            <label>End Date
+              <input id="c-end-date" type="date" required />
+            </label>
+            <label>Duration (Months)
+              <input id="c-months" type="number" min="1" max="84" value="36" required />
+            </label>
+            <label>Total Miles Allowed
+              <input id="c-miles" type="number" min="1" max="500000" value="36000" required />
+            </label>
+            <label>Start Odometer
+              <input id="c-start-odo" type="number" min="0" max="200000" value="50" required />
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="field-group">
+          <legend>Excess Rate &amp; End-of-Term Fees</legend>
+          <div class="form-grid contract-grid">
+            <label>Excess Rate ($/mi)
+              <input id="c-rate" type="number" step="0.01" min="0" max="10" value="0.25" required />
+            </label>
+            <label>Residual Value ($)
+              <input id="c-residual" type="number" step="0.01" min="0" value="24000" />
+            </label>
+            <label>Disposition / Turn-In Fee ($)
+              <input id="c-disp" type="number" step="0.01" min="0" value="395" />
+            </label>
+            <label>Purchase Option Fee ($)
+              <input id="c-buyout-fee" type="number" step="0.01" min="0" value="300" />
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="hitl-actions">
           <button type="submit" class="btn btn-primary" id="c-save-btn">Confirm &amp; Save Contract</button>
         </div>
       </form>
     </section>
 
-    <section id="panel-guide" class="card" hidden aria-labelledby="guide-heading">
-      <div class="card-header">
-        <h2 class="card-title" id="guide-heading">&#128214; MileWise User Guide</h2>
-        <span class="badge">Deterministic Math + HITL Safety</span>
+    <section id="panel-guide" class="card guide-studio" hidden aria-labelledby="guide-heading">
+      <div class="guide-hero">
+        <div>
+          <h2 class="card-title" id="guide-heading">MileWise User Guide</h2>
+          <p class="kpi-sub">Deterministic mileage math inside LedgerService paired with ephemeral multimodal PDF parsing and explicit HITL approvals.</p>
+        </div>
+        <span class="badge">5 Workflows</span>
       </div>
-      <p class="kpi-sub">MileWise guarantees exact lease math in LedgerService while pairing ADK multi-agent parsing and HITL approval cards for safety.</p>
-      <div id="guide-sections" class="guide-grid"></div>
+      <div id="guide-toc" class="guide-toc" aria-label="Jump to guide section"></div>
+      <div id="guide-sections" class="guide-list"></div>
     </section>
   </div>
 
+  <nav class="mobile-bottom-nav" aria-label="Mobile workspace navigation">
+    <button type="button" class="mobile-nav-btn" data-mobile-tab="dashboard" aria-pressed="true">Overview</button>
+    <button type="button" class="mobile-nav-btn" data-mobile-tab="upload" aria-pressed="false">Add Lease</button>
+    <button type="button" class="mobile-nav-btn" data-mobile-tab="guide" aria-pressed="false">Guide</button>
+    <button type="button" class="mobile-nav-btn mobile-nav-primary" id="mobile-log-btn">Log Miles</button>
+  </nav>
+
   <dialog id="reading-dialog" aria-labelledby="reading-title">
     <h2 id="reading-title" class="dialog-title">Log Odometer Reading</h2>
-    <p class="kpi-sub">Anomalous spikes, 3x outliers, backwards entries, or transposed digits pause for confirmation.</p>
+    <p class="kpi-sub">Backwards readings, 300+ mi/day spikes, 3x pace outliers, or transposed digits pause for explicit confirmation.</p>
     <form id="reading-form" class="form-grid">
       <label>Odometer Reading (miles)
         <input id="r-miles" type="number" min="0" max="999999" required />
@@ -238,7 +409,7 @@
       </div>
       <div class="hitl-actions">
         <button type="submit" class="btn btn-primary" id="r-submit-btn">Save Reading</button>
-        <button type="button" class="btn" id="r-cancel-btn">Cancel</button>
+        <button type="button" class="btn btn-quiet" id="r-cancel-btn">Cancel</button>
       </div>
     </form>
   </dialog>
@@ -255,7 +426,7 @@
       </label>
       <div class="hitl-actions">
         <button type="submit" class="btn btn-primary" id="void-submit-btn">Submit Correction</button>
-        <button type="button" class="btn" id="void-cancel-btn">Cancel</button>
+        <button type="button" class="btn btn-quiet" id="void-cancel-btn">Cancel</button>
       </div>
     </form>
   </dialog>

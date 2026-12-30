@@ -63,20 +63,52 @@ with sync_playwright() as p:
     badge_text = page.locator("#env-version-badge").inner_text().strip()
     assert badge_text == f"v{app_version}", f"Expected v{app_version}, got {badge_text}"
     assert page.locator("#stale-banner").is_visible(), "Expected stale odometer banner"
+    assert page.locator("#mileage-gauge-svg path").count() >= 2, "Expected semi-arc gauge paths"
     assert page.locator("#burn-down-svg line").count() >= 4, "Expected burn-down chart lines"
+    assert page.locator("#decision-matrix-body tr").count() == 3, "Expected 3 lease-end comparison rows"
 
-    # 2. Check all 5 viewports for zero horizontal overflow & zero errors
-    for w, h in viewports:
-      page.set_viewport_size({"width": w, "height": h})
-      page.wait_for_timeout(120)
-      dims = page.evaluate("() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })")
-      assert dims["sw"] <= dims["iw"], f"Horizontal overflow at {w}x{h}: {dims}"
+    # Check zero em dashes in visible UI copy
+    body_text = page.evaluate("() => document.body.innerText")
+    assert "\u2014" not in body_text, "Found forbidden em dash in UI text"
 
+    # Interactive What-If road-trip slider & Decision Matrix updates live
+    page.locator("#whatif-trip-slider").fill("1000")
+    page.locator("#whatif-trip-slider").dispatch_event("input")
+    assert "+1,000 mi" in page.locator("#whatif-trip-val").inner_text()
+
+    # Check all 5 viewports in BOTH Daylight and Night Drive themes for zero overflow
+    for theme_idx in range(2):
+      for w, h in viewports:
+        page.set_viewport_size({"width": w, "height": h})
+        page.wait_for_timeout(80)
+        dims = page.evaluate("() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })")
+        assert dims["sw"] <= dims["iw"], f"Horizontal overflow (theme_idx={theme_idx}) at {w}x{h}: {dims}"
+        if w == 390:
+          overlap = page.evaluate("""() => {
+            const a = document.querySelector('.brand-group')?.getBoundingClientRect();
+            const b = document.querySelector('.nav-actions')?.getBoundingClientRect();
+            if (!a || !b) return false;
+            return Math.min(a.right, b.right) > Math.max(a.left, b.left) && Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top);
+          }""")
+          assert not overlap, "Header brand-group and nav-actions overlapped at 390px"
+      if theme_idx == 0:
+        page.set_viewport_size({"width": 1280, "height": 800})
+        page.click("#theme-toggle-btn")
+        assert page.evaluate("() => document.documentElement.getAttribute('data-theme')") == "dark"
+
+    # Toggle back to Daylight cleanly
     page.set_viewport_size({"width": 1280, "height": 800})
+    page.click("#theme-toggle-btn")
+    assert page.evaluate("() => document.documentElement.getAttribute('data-theme')") == "light"
 
-    # 3. Verify XSS payload renders safely as literal text (never executed)
+    # 3. Verify XSS payload renders safely as literal text, search, and Expand All Notes
     page.locator(".note-toggle", has_text="View note").first.click()
     assert page.evaluate("() => window.__xss === undefined"), "Stored XSS executed!"
+    page.click("#expand-all-notes-btn")
+    assert page.locator(".note-detail").count() >= 2
+    page.fill("#ledger-search", "coastal")
+    assert page.locator("#ledger-tbody tr").count() == 1
+    page.fill("#ledger-search", "")
     page.locator("button[data-filter='voided']").click()
     assert page.locator("#ledger-tbody tr").count() == 1
     page.locator("button[data-filter='all']").click()
@@ -93,7 +125,8 @@ with sync_playwright() as p:
     page.click("#r-submit-btn")
     page.wait_for_selector("#reading-dialog", state="hidden", timeout=5000)
 
-    # 5. Chat -> HITL confirmation card -> Approve
+    # 5. Quick prompt chip triggers Chat -> HITL confirmation card -> Approve
+    assert page.locator("[data-chat-prompt]").count() == 4
     page.fill("#chat-input", "Save second lease contract")
     page.click("#chat-submit-btn")
     page.wait_for_selector("#hitl-container .hitl-card button.btn-primary", state="visible", timeout=10000)
@@ -107,10 +140,11 @@ with sync_playwright() as p:
     page.click("#pdf-extract-btn")
     page.wait_for_function("() => document.getElementById('c-vehicle').value.length > 0", timeout=5000)
 
-    # 7. User Guide tab renders sections safely
+    # 7. User Guide tab renders TOC + 5 workflow sections safely
     page.click("#tab-btn-guide")
     page.wait_for_selector("#guide-sections article", state="visible", timeout=5000)
     assert page.locator("#guide-sections article").count() == 5
+    assert page.locator("#guide-toc button").count() == 5
 
     assert not console_errors, f"Console errors: {console_errors}"
     assert not page_errors, f"Page errors: {page_errors}"

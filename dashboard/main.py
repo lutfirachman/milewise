@@ -475,6 +475,7 @@ def create_app(
           cfg,
           ledger_service,
           llm_parser=pdf_llm_parser,
+          model_override=pro_model_override if isinstance(pro_model_override, str) else None,
       )
     except PayloadTooLargeError as exc:
       raise HTTPException(

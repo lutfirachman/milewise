@@ -618,26 +618,32 @@ function wireEvents() {
     evt.preventDefault();
     const input = document.getElementById("pdf-file");
     const statusBox = document.getElementById("pdf-extract-status");
+    const extractBtn = document.getElementById("pdf-extract-btn");
     if (!input.files || !input.files[0]) return;
     const fd = new FormData();
     fd.append("file", input.files[0]);
-    statusBox.textContent = "Parsing PDF in memory (bytes discarded after extraction)...";
-    const res = await apiJson("/api/contracts/extract", { method: "POST", body: fd });
-    const terms = (res.data && (res.data.terms || res.data)) || {};
-    if (terms.vehicle_name) document.getElementById("c-vehicle").value = terms.vehicle_name;
-    if (terms.start_date) document.getElementById("c-start-date").value = terms.start_date;
-    if (terms.end_date) document.getElementById("c-end-date").value = terms.end_date;
-    if (terms.duration_months != null) document.getElementById("c-months").value = terms.duration_months;
-    if (terms.total_miles_allowed != null) document.getElementById("c-miles").value = terms.total_miles_allowed;
-    if (terms.excess_mile_rate_usd != null) document.getElementById("c-rate").value = terms.excess_mile_rate_usd;
-    if (terms.start_odometer != null) document.getElementById("c-start-odo").value = terms.start_odometer;
-    if (terms.residual_value_usd != null) document.getElementById("c-residual").value = terms.residual_value_usd;
-    if (terms.disposition_fee_usd != null) document.getElementById("c-disp").value = terms.disposition_fee_usd;
-    if (terms.purchase_option_fee_usd != null) document.getElementById("c-buyout-fee").value = terms.purchase_option_fee_usd;
+    extractBtn.disabled = true;
+    statusBox.textContent = "Extracting lease terms with Gemini multimodal in memory (bytes discarded immediately)...";
+    try {
+      const res = await apiJson("/api/contracts/extract", { method: "POST", body: fd });
+      const terms = (res.data && (res.data.terms || res.data)) || {};
+      if (terms.vehicle_name) document.getElementById("c-vehicle").value = terms.vehicle_name;
+      if (terms.start_date) document.getElementById("c-start-date").value = terms.start_date;
+      if (terms.end_date) document.getElementById("c-end-date").value = terms.end_date;
+      if (terms.duration_months != null) document.getElementById("c-months").value = terms.duration_months;
+      if (terms.total_miles_allowed != null) document.getElementById("c-miles").value = terms.total_miles_allowed;
+      if (terms.excess_mile_rate_usd != null) document.getElementById("c-rate").value = terms.excess_mile_rate_usd;
+      if (terms.start_odometer != null) document.getElementById("c-start-odo").value = terms.start_odometer;
+      if (terms.residual_value_usd != null) document.getElementById("c-residual").value = terms.residual_value_usd;
+      if (terms.disposition_fee_usd != null) document.getElementById("c-disp").value = terms.disposition_fee_usd;
+      if (terms.purchase_option_fee_usd != null) document.getElementById("c-buyout-fee").value = terms.purchase_option_fee_usd;
 
-    statusBox.textContent = res.ok
-      ? "Extracted lease fields cleanly. Review below and click Confirm & Save Contract."
-      : (res.data && res.data.detail) || "Review extracted fields and fill any missing entries.";
+      statusBox.textContent = res.ok
+        ? "Extracted lease fields cleanly. Review below and click Confirm & Save Contract."
+        : (res.data && res.data.detail) || "Review extracted fields and fill any missing entries.";
+    } finally {
+      extractBtn.disabled = false;
+    }
   });
 
   document.getElementById("contract-save-form").addEventListener("submit", async (evt) => {

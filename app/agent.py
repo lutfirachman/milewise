@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,9 +28,11 @@ from google.adk.sessions import (
     VertexAiSessionService,
 )
 from google.genai import types
+from pydantic import BaseModel, Field, ValidationError
 
 from app.config import Settings
 from app.models.schemas import ExtractedLeaseTerms
+from app.observability.logging import configure_json_logging, emit_structured_event
 from app.observability.tracing import enforce_no_content_capture_env
 from app.plugins import MileWiseMemoryPlugin, MileWiseObservabilityPlugin, MileWisePolicyPlugin
 from app.prompts import (
@@ -40,7 +45,28 @@ from app.security.pii_redactor import PiiRedactor
 from app.storage.service import LedgerService
 from app.tools import LeaseToolsetBundle, build_lease_tools
 
+_LOGGER = configure_json_logging(logger_name="milewise.agent")
+
 PdfLlmParser = Callable[[bytes, str], Awaitable[ExtractedLeaseTerms]]
+
+
+class MultimodalPdfExtraction(BaseModel):
+  """Flat schema emitted by the ephemeral multimodal PDF model before deterministic normalization."""
+
+  vehicle_name: str | None = None
+  start_date: str | None = None
+  end_date: str | None = None
+  duration_months: int | None = None
+  annual_miles_allowed: int | None = None
+  additional_annual_miles_purchased: int | None = None
+  total_miles_allowed: int | None = None
+  excess_mile_rate_usd: float | None = None
+  excess_mile_rate_cents: float | None = None
+  start_odometer: int | None = None
+  residual_value_usd: float | None = None
+  disposition_fee_usd: float | None = None
+  purchase_option_fee_usd: float | None = None
+  notes: str = Field(default="")
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +187,136 @@ def build_memory_service(settings: Settings) -> BaseMemoryService:
   return InMemoryMemoryService()
 
 
+def _parse_flexible_date(raw_value: str | None) -> date | None:
+  """Parse ISO (YYYY-MM-DD) or US slash (MM/DD/YYYY) dates cleanly."""
+  if not raw_value:
+    return None
+  cleaned = raw_value.strip()
+  for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y"):
+    try:
+      return datetime.strptime(cleaned, fmt).date()
+    except ValueError:
+      continue
+  return None
+
+
+def _strip_json_fences(raw_text: str) -> str:
+  """Remove optional Markdown JSON code fences around structured model responses."""
+  stripped = raw_text.strip()
+  fence_match = re.match(r"^```(?:json)?\s*\n(.*?)\n```$", stripped, re.DOTALL | re.IGNORECASE)
+  return fence_match.group(1).strip() if fence_match else stripped
+
+
+def parse_multimodal_pdf_json(raw_output: str) -> MultimodalPdfExtraction:
+  """Validate structured JSON text produced by the ephemeral multimodal PDF runner."""
+  cleaned = _strip_json_fences(raw_output)
+  return MultimodalPdfExtraction.model_validate_json(cleaned)
+
+
+def normalize_multimodal_extraction(
+    raw: MultimodalPdfExtraction,
+    fallback: ExtractedLeaseTerms,
+    filename: str,
+) -> ExtractedLeaseTerms:
+  """Normalize multimodal PDF extraction deterministically against fallback regex clauses."""
+  vehicle_name = (
+      PiiRedactor.scrub_text(raw.vehicle_name.strip())
+      if raw.vehicle_name and raw.vehicle_name.strip()
+      else fallback.vehicle_name
+  )
+  start_date = _parse_flexible_date(raw.start_date) or fallback.start_date
+  end_date = _parse_flexible_date(raw.end_date) or fallback.end_date
+
+  duration_months = (
+      raw.duration_months
+      if raw.duration_months is not None and 1 <= raw.duration_months <= 84
+      else fallback.duration_months
+  )
+
+  raw_total = (
+      raw.total_miles_allowed
+      if raw.total_miles_allowed is not None and raw.total_miles_allowed > 0
+      else None
+  )
+  annual = (
+      raw.annual_miles_allowed
+      if raw.annual_miles_allowed is not None and raw.annual_miles_allowed > 0
+      else None
+  )
+  extra_annual = (
+      raw.additional_annual_miles_purchased
+      if raw.additional_annual_miles_purchased is not None and raw.additional_annual_miles_purchased > 0
+      else 0
+  )
+  if (
+      annual is not None
+      and duration_months is not None
+      and (raw_total is None or (duration_months != 12 and raw_total == annual))
+  ):
+    total_miles_allowed: int | None = round((annual + extra_annual) * duration_months / 12)
+  elif raw_total is not None:
+    total_miles_allowed = raw_total
+  else:
+    total_miles_allowed = fallback.total_miles_allowed
+
+  excess_rate = raw.excess_mile_rate_usd
+  if excess_rate is None and raw.excess_mile_rate_cents is not None:
+    excess_rate = round(raw.excess_mile_rate_cents / 100.0, 4)
+  if excess_rate is not None and (excess_rate < 0 or excess_rate > 10.0):
+    excess_rate = None
+  if excess_rate is None:
+    excess_rate = fallback.excess_mile_rate_usd
+
+  start_odometer = (
+      raw.start_odometer
+      if raw.start_odometer is not None and raw.start_odometer >= 0
+      else fallback.start_odometer
+  )
+  residual_value_usd = (
+      raw.residual_value_usd
+      if raw.residual_value_usd is not None and raw.residual_value_usd >= 0
+      else fallback.residual_value_usd
+  )
+  disposition_fee_usd = (
+      raw.disposition_fee_usd
+      if raw.disposition_fee_usd is not None and raw.disposition_fee_usd >= 0
+      else fallback.disposition_fee_usd
+  )
+  purchase_option_fee_usd = (
+      raw.purchase_option_fee_usd
+      if raw.purchase_option_fee_usd is not None and raw.purchase_option_fee_usd >= 0
+      else fallback.purchase_option_fee_usd
+  )
+
+  required_map: dict[str, Any] = {
+      "vehicle_name": vehicle_name,
+      "start_date": start_date,
+      "end_date": end_date,
+      "duration_months": duration_months,
+      "total_miles_allowed": total_miles_allowed,
+      "excess_mile_rate_usd": excess_rate,
+  }
+  missing = [key for key, value in required_map.items() if value is None]
+
+  raw_notes = PiiRedactor.scrub_text(raw.notes.strip()) if raw.notes else ""
+  notes = raw_notes or f"Parsed ephemerally via multimodal Gemini from {filename}; PDF bytes discarded."
+  return ExtractedLeaseTerms(
+      vehicle_name=vehicle_name,
+      start_date=start_date,
+      end_date=end_date,
+      duration_months=duration_months,
+      total_miles_allowed=total_miles_allowed,
+      excess_mile_rate_usd=excess_rate,
+      start_odometer=start_odometer,
+      residual_value_usd=residual_value_usd,
+      disposition_fee_usd=disposition_fee_usd,
+      purchase_option_fee_usd=purchase_option_fee_usd,
+      missing_fields=missing,
+      injection_blocked=fallback.injection_blocked,
+      notes=notes,
+  )
+
+
 async def extract_contract_ephemeral(
     pdf_bytes: bytes,
     filename: str,
@@ -168,6 +324,7 @@ async def extract_contract_ephemeral(
     ledger_service: LedgerService,
     *,
     llm_parser: PdfLlmParser | None = None,
+    model_override: str | BaseLlm | None = None,
 ) -> ExtractedLeaseTerms:
   """Validate and extract lease clauses in memory without persisting PDF bytes to storage/sessions."""
   validated = validate_pdf_bytes(
@@ -176,15 +333,41 @@ async def extract_contract_ephemeral(
       max_pages=settings.pdf_max_pages,
   )
 
-  if llm_parser is not None:
-    terms = await llm_parser(pdf_bytes, filename)
-    return terms
-
   bundle = build_lease_tools(ledger_service)
   raw_dict = bundle.raw_functions["extract_lease_contract_terms"](
       validated.extracted_text, filename
   )
-  return ExtractedLeaseTerms.model_validate(raw_dict)
+  regex_terms = ExtractedLeaseTerms.model_validate(raw_dict)
+
+  if regex_terms.injection_blocked:
+    return regex_terms
+
+  if llm_parser is not None:
+    return await llm_parser(pdf_bytes, filename)
+
+  if not regex_terms.missing_fields:
+    return regex_terms
+
+  if bool(settings.google_cloud_project) or model_override is not None:
+    try:
+      raw_output = await run_ephemeral_pdf_runner(
+          pdf_bytes,
+          filename,
+          settings,
+          model=model_override or settings.pro_model,
+      )
+      parsed = parse_multimodal_pdf_json(raw_output)
+      return normalize_multimodal_extraction(parsed, regex_terms, filename)
+    except (ValidationError, ValueError, RuntimeError, OSError) as exc:
+      emit_structured_event(
+          _LOGGER,
+          level=logging.WARNING,
+          event_type="pdf_multimodal_fallback_failed",
+          message=f"Multimodal PDF extraction fallback failed: {PiiRedactor.scrub_exception(exc)}",
+      )
+      return regex_terms
+
+  return regex_terms
 
 
 async def run_ephemeral_pdf_runner(
@@ -194,12 +377,12 @@ async def run_ephemeral_pdf_runner(
     *,
     model: str | BaseLlm | None = None,
 ) -> str:
-  """Run a throwaway single-turn PDF inspection Runner that never saves session events to DB."""
+  """Run a throwaway single-turn multimodal PDF Runner that never saves session events to DB."""
   extractor = LlmAgent(
       name="ephemeral_pdf_extractor",
       model=model or settings.pro_model,
-      mode="single_turn",
       instruction=build_extractor_instruction(settings.default_timezone),
+      output_schema=MultimodalPdfExtraction,
   )
   ephemeral_sessions = InMemorySessionService()
   session = await ephemeral_sessions.create_session(app_name="milewise_pdf", user_id="ephemeral")
@@ -207,7 +390,9 @@ async def run_ephemeral_pdf_runner(
   content = types.Content(
       role="user",
       parts=[
-          types.Part.from_text(text=f"Extract lease fields from uploaded PDF '{filename}'."),
+          types.Part.from_text(
+              text=f"Extract lease contract clauses from the attached PDF '{filename}'."
+          ),
           types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
       ],
   )

@@ -161,7 +161,7 @@
             "role": "model",
             "parts": [
               {
-                "text": "Here is a manual-send email draft addressed to Lessor Customer Care requesting discounted mid-lease mileage bundle pricing and buyout payoff details for your 2026 Civic Touring (requires your manual review and sending)."
+                "text": "Here is your manual-send email draft for contract `c_eval_civic_2026` (2026 Civic Touring). No email has been sent automatically; please review and send manually:\n\nSubject: Mileage Package / Buyout Options Inquiry - 2026 Civic Touring\n\nHello Lessor Customer Care,\n\nI would like to review discounted mid-lease mileage bundle pricing and current purchase payoff details for my 2026 Civic Touring lease (term ending 2028-12-31).\n\nContext: Projected 7,000 excess miles over the lease term.\n\nThank you,\n[Please enter your name & contract reference]\n\nNote: This draft is an informational aid for your manual review and is not binding lessor advice."
               }
             ]
           }

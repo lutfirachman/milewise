@@ -64,8 +64,21 @@ with sync_playwright() as p:
     assert badge_text == f"v{app_version}", f"Expected v{app_version}, got {badge_text}"
     assert page.locator("#stale-banner").is_visible(), "Expected stale odometer banner"
     assert page.locator("#mileage-gauge-svg path").count() >= 2, "Expected semi-arc gauge paths"
+
+    # Month-over-Month chart renders interactive bars + hover tooltip, then Burn-Down switches cleanly
+    assert page.locator("#burn-down-svg rect[data-month-key]").count() >= 1, "Expected MoM bars"
+    page.locator("#burn-down-svg rect[data-month-key]").first.hover()
+    page.wait_for_selector("#chart-tooltip", state="visible", timeout=3000)
+    page.click("[data-chart-mode='cumulative']")
     assert page.locator("#burn-down-svg line").count() >= 4, "Expected burn-down chart lines"
-    assert page.locator("#decision-matrix-body tr").count() == 3, "Expected 3 lease-end comparison rows"
+    page.click("[data-chart-mode='mom']")
+
+    # Copilot rail collapses and restores cleanly
+    page.click("#copilot-toggle-btn")
+    assert page.locator("#copilot-rail").is_hidden()
+    page.click("#copilot-toggle-btn")
+    assert page.locator("#copilot-rail").is_visible()
+
     assert page.locator("link[rel='manifest']").count() == 1, "Expected PWA manifest link"
     assert page.locator("#quick-odo-scan-btn").is_visible(), "Expected ephemeral camera scan trigger"
 
@@ -73,10 +86,14 @@ with sync_playwright() as p:
     body_text = page.evaluate("() => document.body.innerText")
     assert "\u2014" not in body_text, "Found forbidden em dash in UI text"
 
-    # Interactive What-If road-trip slider & Decision Matrix updates live
+    # Switch to Buyout & What-If subview -> interactive slider & 3-row matrix
+    page.click("#subview-btn-whatif")
+    page.wait_for_selector("#decision-matrix-body tr", state="visible", timeout=5000)
+    assert page.locator("#decision-matrix-body tr").count() == 3, "Expected 3 lease-end comparison rows"
     page.locator("#whatif-trip-slider").fill("1000")
     page.locator("#whatif-trip-slider").dispatch_event("input")
     assert "+1,000 mi" in page.locator("#whatif-trip-val").inner_text()
+    page.click("#subview-btn-chart")
 
     # Check all 5 viewports in BOTH Daylight and Night Drive themes for zero overflow
     for theme_idx in range(2):
@@ -103,7 +120,9 @@ with sync_playwright() as p:
     page.click("#theme-toggle-btn")
     assert page.evaluate("() => document.documentElement.getAttribute('data-theme')") == "light"
 
-    # 3. Verify XSS payload renders safely as literal text, search, and Expand All Notes
+    # 3. Switch to Ledger & Trips subview -> verify XSS note safety, search, and Expand All Notes
+    page.click("#subview-btn-ledger")
+    page.wait_for_selector("#ledger-tbody tr", state="visible", timeout=5000)
     page.locator(".note-toggle", has_text="View note").first.click()
     assert page.evaluate("() => window.__xss === undefined"), "Stored XSS executed!"
     page.click("#expand-all-notes-btn")
@@ -147,6 +166,10 @@ with sync_playwright() as p:
     assert chat_posts[0]["session_id"] is None, "First message should create the session"
     assert chat_posts[1]["session_id"], "Second rapid message must reuse the first session id"
     assert page.locator("#hitl-container .hitl-card").count() == 0
+    assert page.locator("#chat-list .md-table").count() >= 1, "Expected formatted Markdown table in chat"
+    assert page.locator("#chat-list .md-body strong").count() >= 1, "Expected formatted bold text in chat"
+    assert page.evaluate("() => window.__xss_chat === undefined"), "Chat Markdown rendered raw HTML/XSS!"
+    page.click("#subview-btn-chart")
 
     # 5. Quick prompt chip triggers Chat -> HITL confirmation card -> Approve
     assert page.locator("[data-chat-prompt]").count() == 4
@@ -188,19 +211,38 @@ class _PlaywrightFakeLlm(BaseLlm):
   ) -> AsyncGenerator[LlmResponse, None]:
     last = llm_request.contents[-1] if llm_request.contents else None
     parts = list(last.parts or []) if last else []
-    if any(getattr(p, "function_response", None) for p in parts):
+    fr_names = {
+        getattr(getattr(p, "function_response", None), "name", None)
+        for p in parts
+        if getattr(p, "function_response", None) is not None
+    }
+    last_text = " ".join(str(getattr(p, "text", "") or "") for p in parts)
+    if "calculate_mileage_projection" in fr_names or (not fr_names and "hello" in last_text.lower()):
+      yield LlmResponse(
+          content=types.Content(
+              role="model",
+              parts=[
+                  types.Part(
+                      text=(
+                          "### Lease Summary\n"
+                          "Hello from **MileWise** concierge.\n\n"
+                          "| Option | Cost |\n"
+                          "| --- | --- |\n"
+                          "| Pre-Buy | $1,655 |\n\n"
+                          "- Safe text check: <img src=x onerror=window.__xss_chat=1>"
+                      )
+                  )
+              ],
+          ),
+          partial=False,
+      )
+      return
+    if fr_names:
       yield LlmResponse(
           content=types.Content(
               role="model",
               parts=[types.Part(text="Approved and saved new contract to ledger.")],
           ),
-          partial=False,
-      )
-      return
-    last_text = " ".join(str(getattr(p, "text", "") or "") for p in parts)
-    if "hello" in last_text.lower():
-      yield LlmResponse(
-          content=types.Content(role="model", parts=[types.Part(text="Hello from MileWise.")]),
           partial=False,
       )
       return

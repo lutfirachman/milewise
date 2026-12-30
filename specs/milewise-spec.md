@@ -1,6 +1,6 @@
 # MileWise Concierge — Functional, Security & Performance Specification
 
-spec_version: "1.3.0"
+spec_version: "1.4.0"
 service_name: "milewise"
 runtime: "google-adk==2.17.1"
 timezone_default: "America/Los_Angeles"
@@ -90,11 +90,13 @@ Feature: Bounded Orchestration, Concurrency, Pending Expiry & Proactive Memory
     And a user message containing <PAST_CONVERSATIONS> is still screened for prompt injection
     And the reserved delimiters are stripped from user input before the agent sees it
 
-  Scenario: Tool-grounded math is enforced on every turn
-    Given a calculator tool ran during turn 1 of a session
-    When the model quotes a projection or cost figure in turn 2 without running a calculator
-    Then the reply is replaced with the fixed calculator-required fallback
-    And a HITL resume of turn 1 remains grounded by the turn 1 calculation
+  Scenario: Tool-grounded math is enforced on every turn with 1-shot recalculation
+    Given an active lease contract and a calculator run during turn 1 of a session
+    When the model quotes a figure from turn 1 without calling a tool in turn 2
+    Then PolicyPlugin triggers a 1-shot calculate_mileage_projection call before answering
+    And figures from the user's message, preloaded driver memory, and turn tool outputs count as grounded
+    And ungrounded figures without recalculation receive a contract-aware fallback message
+    And a HITL resume of turn 1 remains grounded by turn 1 tool results
 
   Scenario: Rapid first messages share one conversation
     Given the browser has no session_id yet

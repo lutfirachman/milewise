@@ -16,6 +16,10 @@ const state = {
   sessionId: null,
   sessionBootstrap: null,
   activeTab: "dashboard",
+  activeSubview: "chart",
+  chartMode: "mom",
+  chartRange: "12m",
+  copilotVisible: true,
   activeFilter: "all",
   searchQuery: "",
   sortKey: "date",
@@ -140,6 +144,35 @@ function setActiveTab(tabName) {
   }
 }
 
+function setActiveSubview(subviewName) {
+  const normalized = ["chart", "ledger", "whatif"].includes(subviewName) ? subviewName : "chart";
+  state.activeSubview = normalized;
+  for (const key of ["chart", "ledger", "whatif"]) {
+    const sec = document.getElementById(`subview-${key}`);
+    const btn = document.getElementById(`subview-btn-${key}`);
+    const selected = key === normalized;
+    if (sec) sec.hidden = !selected;
+    if (btn) {
+      btn.setAttribute("aria-pressed", selected ? "true" : "false");
+      btn.setAttribute("aria-selected", selected ? "true" : "false");
+      btn.classList.toggle("tab-btn-active", selected);
+    }
+  }
+}
+
+function setCopilotVisible(visible) {
+  state.copilotVisible = Boolean(visible);
+  const rail = document.getElementById("copilot-rail");
+  const root = document.getElementById("split-workspace");
+  const btn = document.getElementById("copilot-toggle-btn");
+  if (rail) rail.hidden = !state.copilotVisible;
+  if (root) root.classList.toggle("split-workspace-collapsed", !state.copilotVisible);
+  if (btn) {
+    btn.textContent = state.copilotVisible ? "Hide Copilot" : "Show Copilot";
+    btn.setAttribute("aria-pressed", state.copilotVisible ? "true" : "false");
+  }
+}
+
 function renderHeader() {
   const userBadge = document.getElementById("user-badge");
   const signInLink = document.getElementById("sign-in-link");
@@ -147,6 +180,7 @@ function renderHeader() {
   const authGate = document.getElementById("auth-gate");
   const contractBadge = document.getElementById("contract-badge");
   const contractSelect = document.getElementById("contract-select");
+  const copilotBtn = document.getElementById("copilot-toggle-btn");
   const logBtn = document.getElementById("open-log-btn");
   const mobileLogBtn = document.getElementById("mobile-log-btn");
 
@@ -157,6 +191,7 @@ function renderHeader() {
     authGate.hidden = state.activeTab === "guide";
     contractBadge.textContent = "Sign in to load lease ledger";
     contractSelect.hidden = true;
+    if (copilotBtn) copilotBtn.hidden = true;
     if (logBtn) logBtn.disabled = true;
     if (mobileLogBtn) mobileLogBtn.disabled = true;
     return;
@@ -166,6 +201,7 @@ function renderHeader() {
   signInLink.hidden = true;
   signOutBtn.hidden = false;
   userBadge.textContent = state.user.email || state.user.user_id;
+  if (copilotBtn) copilotBtn.hidden = !state.contract;
   if (logBtn) logBtn.disabled = !state.contract;
   if (mobileLogBtn) mobileLogBtn.disabled = !state.contract;
 
@@ -453,14 +489,153 @@ function renderKpisAndChart() {
   renderBurnDownSvg(c, p);
 }
 
-function showChartTooltip(title, detail) {
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function monthKeyFromUtcDate(dt) {
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function formatMonthLabel(monthKey) {
+  const [yStr, mStr] = String(monthKey).split("-");
+  const idx = Number(mStr) - 1;
+  const mon = SHORT_MONTHS[idx] || mStr;
+  return `${mon} '${String(yStr).slice(-2)}`;
+}
+
+function computeMonthlyBuckets(contract, readings, plannedTrips) {
+  const monthlyBudget = Math.max(
+    1,
+    Math.round(Number(contract.total_miles_allowed) / Math.max(1, Number(contract.duration_months || 12)))
+  );
+  const byKey = new Map();
+  const ensureBucket = (key, planned = false) => {
+    let row = byKey.get(key);
+    if (!row) {
+      row = {
+        key,
+        label: formatMonthLabel(key),
+        miles: 0,
+        budget: monthlyBudget,
+        odo: null,
+        planned,
+        note: "",
+      };
+      byKey.set(key, row);
+    }
+    if (!planned) row.planned = false;
+    return row;
+  };
+
+  const activeReadings = [...(readings || [])]
+    .filter((r) => r.status !== "voided" && r.reading_date)
+    .sort((a, b) => a.reading_date.localeCompare(b.reading_date));
+
+  let prevMs = Date.parse(`${contract.start_date}T00:00:00Z`);
+  let prevMiles = Number(contract.start_odometer || 0);
+  if (!Number.isFinite(prevMs) && activeReadings.length > 0) {
+    prevMs = Date.parse(`${activeReadings[0].reading_date}T00:00:00Z`);
+  }
+
+  for (const r of activeReadings) {
+    const currMs = Date.parse(`${r.reading_date}T00:00:00Z`);
+    const currMiles = Number(r.reading_miles || prevMiles);
+    const delta = Math.max(0, currMiles - prevMiles);
+    const endKey = r.reading_date.slice(0, 7);
+
+    if (!Number.isFinite(currMs) || !Number.isFinite(prevMs) || currMs <= prevMs) {
+      const bucket = ensureBucket(endKey, false);
+      bucket.miles += delta;
+      bucket.odo = currMiles;
+      if (r.note) bucket.note = r.note;
+    } else {
+      const totalSegMs = Math.max(86_400_000, currMs - prevMs);
+      const startDt = new Date(prevMs);
+      let cursor = Date.UTC(startDt.getUTCFullYear(), startDt.getUTCMonth(), 1);
+      const segments = [];
+      while (cursor <= currMs) {
+        const cDt = new Date(cursor);
+        const nextMonthMs = Date.UTC(cDt.getUTCFullYear(), cDt.getUTCMonth() + 1, 1);
+        const segStart = Math.max(prevMs, cursor);
+        const segEnd = Math.min(currMs, nextMonthMs);
+        const weight = Math.max(1, (segEnd - segStart) / 86_400_000);
+        segments.push({ key: monthKeyFromUtcDate(cDt), weight });
+        cursor = nextMonthMs;
+      }
+      const totalWeight = segments.reduce((acc, s) => acc + s.weight, 0) || 1;
+      let distributed = 0;
+      segments.forEach((seg, idx) => {
+        const share =
+          idx === segments.length - 1
+            ? Math.max(0, Math.round(delta - distributed))
+            : Math.max(0, Math.round((delta * seg.weight) / totalWeight));
+        distributed += share;
+        const bucket = ensureBucket(seg.key, false);
+        bucket.miles += share;
+      });
+      const endBucket = ensureBucket(endKey, false);
+      endBucket.odo = currMiles;
+      if (r.note) endBucket.note = r.note;
+    }
+    prevMs = currMs;
+    prevMiles = currMiles;
+  }
+
+  for (const trip of plannedTrips || []) {
+    if (trip.status === "cancelled" || !trip.planned_date) continue;
+    const tKey = trip.planned_date.slice(0, 7);
+    const bucket = ensureBucket(tKey, !byKey.has(tKey) || byKey.get(tKey).planned);
+    bucket.miles += Math.max(0, Number(trip.trip_miles || 0));
+    bucket.note = bucket.note ? `${bucket.note}; ${trip.title}` : `Planned: ${trip.title}`;
+  }
+
+  if (byKey.size === 0) {
+    const fallbackKey = (contract.start_date || new Date().toISOString()).slice(0, 7);
+    ensureBucket(fallbackKey, false).note = "No odometer check-ins yet";
+  }
+
+  const ordered = [...byKey.values()].sort((a, b) => a.key.localeCompare(b.key));
+  let runningOdo = Number(contract.start_odometer || 0);
+  for (const row of ordered) {
+    if (row.odo === null) {
+      runningOdo += row.miles;
+      row.odo = runningOdo;
+    } else {
+      runningOdo = row.odo;
+    }
+  }
+  return ordered;
+}
+
+function showInteractiveChartTooltip(px, py, headerTitle, badgeText, badgeCls, rows) {
   const tip = document.getElementById("chart-tooltip");
-  if (!tip) return;
+  const svg = document.getElementById("burn-down-svg");
+  if (!tip || !svg || !svg.parentElement) return;
   tip.replaceChildren();
-  tip.appendChild(el("strong", "", title));
-  tip.appendChild(document.createElement("br"));
-  tip.appendChild(document.createTextNode(detail));
+  const head = el("div", "tt-head");
+  head.appendChild(el("span", "", headerTitle));
+  if (badgeText) head.appendChild(el("span", `badge ${badgeCls}`, badgeText));
+  tip.appendChild(head);
+
+  const grid = el("div", "tt-grid");
+  for (const [k, v] of rows) {
+    grid.appendChild(el("span", "tt-label", k));
+    grid.appendChild(el("span", "tt-val tabular-num", v));
+  }
+  tip.appendChild(grid);
   tip.hidden = false;
+
+  const wrapRect = svg.parentElement.getBoundingClientRect();
+  const svgRect = svg.getBoundingClientRect();
+  if (wrapRect.width <= 0 || svgRect.width <= 0) return;
+  const ttWidth = tip.offsetWidth || 244;
+  const ttHeight = tip.offsetHeight || 132;
+  const leftPx = (px / 760) * svgRect.width;
+  const topPx = (py / 270) * svgRect.height;
+  const rawLeft = leftPx + ttWidth + 20 > wrapRect.width ? leftPx - ttWidth - 14 : leftPx + 14;
+  const clampedLeft = Math.max(8, Math.min(wrapRect.width - ttWidth - 8, rawLeft));
+  const clampedTop = Math.max(8, Math.min(wrapRect.height - ttHeight - 8, topPx - 24));
+  tip.style.left = `${clampedLeft}px`;
+  tip.style.top = `${clampedTop}px`;
 }
 
 function hideChartTooltip() {
@@ -468,10 +643,168 @@ function hideChartTooltip() {
   if (tip) tip.hidden = true;
 }
 
+function syncChartToolbarVisibility() {
+  const isMom = state.chartMode === "mom";
+  const rangeGrp = document.getElementById("mom-range-group");
+  const seriesGrp = document.getElementById("burndown-series-group");
+  const momLegend = document.getElementById("chart-legend-mom");
+  const subTitle = document.getElementById("chart-subtitle");
+  if (rangeGrp) rangeGrp.hidden = !isMom;
+  if (seriesGrp) seriesGrp.hidden = isMom;
+  if (momLegend) momLegend.hidden = !isMom;
+  if (subTitle) {
+    subTitle.textContent = isMom
+      ? "Hover or focus any month column to inspect miles driven, monthly budget variance, and MoM deltas."
+      : "Hover checkpoints or scrub along the cumulative trajectory against linear allowance and What-If delta.";
+  }
+  for (const btn of document.querySelectorAll("[data-chart-mode]")) {
+    btn.setAttribute("aria-pressed", btn.dataset.chartMode === state.chartMode ? "true" : "false");
+  }
+  for (const btn of document.querySelectorAll("[data-chart-range]")) {
+    btn.setAttribute("aria-pressed", btn.dataset.chartRange === state.chartRange ? "true" : "false");
+  }
+}
+
 function renderBurnDownSvg(contract, proj) {
+  syncChartToolbarVisibility();
   const svg = document.getElementById("burn-down-svg");
   if (!svg) return;
   svg.replaceChildren();
+  hideChartTooltip();
+
+  const x0 = 66;
+  const x1 = 716;
+  const yBottom = 224;
+  const yTop = 26;
+
+  if (state.chartMode === "mom") {
+    const allBuckets = computeMonthlyBuckets(contract, state.readings, state.plannedTrips);
+    const actualOnly = allBuckets.filter((b) => !b.planned);
+    let data = allBuckets;
+    if (state.chartRange === "6m") {
+      const pool = actualOnly.length > 0 ? actualOnly : allBuckets;
+      data = pool.slice(-6);
+    } else if (state.chartRange === "12m") {
+      const pool = actualOnly.length > 0 ? actualOnly : allBuckets;
+      data = pool.slice(-12);
+    }
+
+    const budgetVal = data[0]?.budget || 1000;
+    const maxVal = Math.max(budgetVal * 1.4, ...data.map((d) => d.miles), 500) * 1.12;
+    const mapY = (m) => yBottom - (Math.min(Math.max(m, 0), maxVal) / maxVal) * (yBottom - yTop);
+    const slotW = (x1 - x0) / Math.max(1, data.length);
+    const barW = Math.min(36, Math.max(10, slotW * 0.62));
+
+    svg.appendChild(svgEl("line", { x1: x0, y1: yBottom, x2: x1, y2: yBottom, stroke: "var(--chart-axis)", "stroke-width": 1.5 }));
+    svg.appendChild(svgEl("line", { x1: x0, y1: yTop, x2: x0, y2: yBottom, stroke: "var(--chart-axis)", "stroke-width": 1.5 }));
+
+    const yBudget = mapY(budgetVal);
+    svg.appendChild(svgEl("line", { x1: x0, y1: yBudget, x2: x1, y2: yBudget, stroke: "var(--chart-axis)", "stroke-dasharray": "5 4" }));
+    svg.appendChild(elSvgText(8, yBudget + 4, `${budgetVal.toLocaleString()} cap`));
+    const yHalf = mapY(budgetVal / 2);
+    svg.appendChild(svgEl("line", { x1: x0, y1: yHalf, x2: x1, y2: yHalf, stroke: "var(--chart-grid)", "stroke-dasharray": "3 4" }));
+    svg.appendChild(elSvgText(14, yBottom + 4, "0 mi"));
+    const topTick = Math.round(maxVal * 0.85);
+    const yHigh = mapY(topTick);
+    svg.appendChild(svgEl("line", { x1: x0, y1: yHigh, x2: x1, y2: yHigh, stroke: "var(--chart-grid)", "stroke-dasharray": "3 4" }));
+    svg.appendChild(elSvgText(8, yHigh + 4, `${(topTick / 1000).toFixed(1).replace(/\.0$/, "")}k`));
+
+    const hoverBand = svgEl("rect", { x: 0, y: yTop, width: slotW, height: yBottom - yTop, fill: "var(--accent)", opacity: 0, rx: 6 });
+    svg.appendChild(hoverBand);
+
+    const avgPts = [];
+    data.forEach((d, idx) => {
+      const cx = x0 + slotW * idx + slotW / 2;
+      const bx = cx - barW / 2;
+      const by = mapY(d.miles);
+      const bh = Math.max(2, yBottom - by);
+      const over = d.miles > d.budget;
+      const fill = d.planned ? "var(--accent-tint)" : over ? "var(--warn-fg)" : "var(--accent)";
+      svg.appendChild(svgEl("rect", {
+        x: bx.toFixed(1),
+        y: by.toFixed(1),
+        width: barW.toFixed(1),
+        height: bh.toFixed(1),
+        rx: 5,
+        fill,
+        stroke: d.planned ? "var(--chart-whatif)" : "none",
+        "stroke-dasharray": d.planned ? "4 3" : "none",
+        "stroke-width": d.planned ? 1.8 : 0,
+      }));
+
+      const win = data.slice(Math.max(0, idx - 2), idx + 1);
+      const avg = win.reduce((acc, row) => acc + row.miles, 0) / win.length;
+      avgPts.push([cx, mapY(avg)]);
+
+      const labelStep = data.length > 14 ? 2 : 1;
+      if (idx % labelStep === 0 || idx === data.length - 1) {
+        svg.appendChild(elSvgText(cx, 248, d.label, { "text-anchor": "middle" }));
+      }
+    });
+
+    if (avgPts.length >= 2) {
+      svg.appendChild(svgEl("polyline", {
+        points: avgPts.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(" "),
+        fill: "none",
+        stroke: "var(--chart-actual)",
+        "stroke-width": 2.4,
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+      }));
+    }
+
+    data.forEach((d, idx) => {
+      const cx = x0 + slotW * idx + slotW / 2;
+      const prev = idx > 0 ? data[idx - 1] : null;
+      const momDiff = prev ? d.miles - prev.miles : 0;
+      const momPct = prev && prev.miles > 0 ? ((momDiff / prev.miles) * 100).toFixed(1) : null;
+      const variance = Math.round(d.miles - d.budget);
+      const hit = svgEl("rect", {
+        x: (x0 + slotW * idx).toFixed(1),
+        y: yTop,
+        width: slotW.toFixed(1),
+        height: yBottom - yTop + 18,
+        fill: "transparent",
+        cursor: "pointer",
+        tabindex: 0,
+        role: "button",
+        "data-month-key": d.key,
+        "aria-label": `${d.label}: ${d.miles.toLocaleString()} miles`,
+      });
+      const activate = () => {
+        hoverBand.setAttribute("x", (x0 + slotW * idx + 2).toFixed(1));
+        hoverBand.setAttribute("width", Math.max(4, slotW - 4).toFixed(1));
+        hoverBand.setAttribute("opacity", "0.10");
+        showInteractiveChartTooltip(
+          cx,
+          mapY(d.miles),
+          `${d.label}${d.planned ? " (Scheduled)" : ""}`,
+          variance > 0 ? `+${variance.toLocaleString()} vs cap` : `${Math.abs(variance).toLocaleString()} under`,
+          variance > 0 ? "badge-warn" : "badge-ok",
+          [
+            ["Driven", `${d.miles.toLocaleString()} mi`],
+            ["Monthly budget", `${d.budget.toLocaleString()} mi`],
+            ["MoM delta", prev ? `${momDiff >= 0 ? "+" : ""}${momDiff.toLocaleString()} mi${momPct !== null ? ` (${momPct}%)` : ""}` : "Baseline month"],
+            ["Odometer end", `${Number(d.odo || 0).toLocaleString()} mi`],
+            ["Note", d.note || "No note"],
+          ]
+        );
+      };
+      hit.addEventListener("mouseenter", activate);
+      hit.addEventListener("focus", activate);
+      hit.addEventListener("click", activate);
+      hit.addEventListener("mouseleave", () => {
+        hoverBand.setAttribute("opacity", "0");
+        hideChartTooltip();
+      });
+      hit.addEventListener("blur", () => {
+        hoverBand.setAttribute("opacity", "0");
+        hideChartTooltip();
+      });
+      svg.appendChild(hit);
+    });
+    return;
+  }
 
   const whatIfEnd = Number(proj.projected_end_miles) + state.whatIfTripMiles;
   const maxY = Math.max(
@@ -481,10 +814,6 @@ function renderBurnDownSvg(contract, proj) {
     1000
   ) * 1.1;
 
-  const x0 = 66;
-  const x1 = 716;
-  const yBottom = 224;
-  const yTop = 26;
   const totalDays = Math.max(1, Number(proj.total_days));
   const xNow = x0 + (x1 - x0) * (Math.max(1, Number(proj.elapsed_days)) / totalDays);
 
@@ -504,7 +833,6 @@ function renderBurnDownSvg(contract, proj) {
   const yEnd = mapY(proj.projected_end_miles);
   const yWhatIf = mapY(whatIfEnd);
 
-  // Subtle horizontal gridlines & axes
   svg.appendChild(svgEl("line", { x1: x0, y1: yBottom, x2: x1, y2: yBottom, stroke: "var(--chart-axis)", "stroke-width": 1.5 }));
   svg.appendChild(svgEl("line", { x1: x0, y1: yTop, x2: x0, y2: yBottom, stroke: "var(--chart-axis)", "stroke-width": 1.5 }));
   svg.appendChild(svgEl("line", { x1: x0, y1: yCap, x2: x1, y2: yCap, stroke: "var(--chart-grid)", "stroke-dasharray": "4 4" }));
@@ -514,7 +842,6 @@ function renderBurnDownSvg(contract, proj) {
   svg.appendChild(elSvgText(8, yHalf + 4, `${Math.round(contract.total_miles_allowed / 2000)}k`));
   svg.appendChild(elSvgText(14, yBottom + 4, "0 mi"));
 
-  // 1. Contract linear allowance line
   if (state.seriesVisible.allowance) {
     svg.appendChild(svgEl("line", {
       x1: x0, y1: yBottom, x2: x1, y2: yCap,
@@ -523,7 +850,6 @@ function renderBurnDownSvg(contract, proj) {
     svg.appendChild(svgEl("circle", { cx: x1, cy: yCap, r: 4, fill: "var(--accent)" }));
   }
 
-  // 2. Actual odometer checkpoints (chronological polyline segments + interactive dots)
   const activePoints = state.readings
     .filter((r) => r.status !== "voided")
     .sort((a, b) => a.reading_date.localeCompare(b.reading_date));
@@ -555,7 +881,6 @@ function renderBurnDownSvg(contract, proj) {
   const lastPtX = pointCoords.length > 0 ? pointCoords[pointCoords.length - 1].px : xNow;
   const lastPtY = pointCoords.length > 0 ? pointCoords[pointCoords.length - 1].py : yNow;
 
-  // 3. Baseline trajectory
   if (state.seriesVisible.baseline) {
     svg.appendChild(svgEl("line", {
       x1: lastPtX.toFixed(1), y1: lastPtY.toFixed(1), x2: x1, y2: yBase.toFixed(1),
@@ -563,7 +888,6 @@ function renderBurnDownSvg(contract, proj) {
     }));
   }
 
-  // 4. Confirmed planned trips trajectory
   if (state.seriesVisible.planned) {
     svg.appendChild(svgEl("line", {
       x1: lastPtX.toFixed(1), y1: lastPtY.toFixed(1), x2: x1, y2: yEnd.toFixed(1),
@@ -572,7 +896,6 @@ function renderBurnDownSvg(contract, proj) {
     svg.appendChild(svgEl("circle", { cx: x1, cy: yEnd, r: 5, fill: "var(--danger-fg)" }));
   }
 
-  // 5. Live What-If slider projection
   if (state.seriesVisible.whatif && state.whatIfTripMiles > 0) {
     svg.appendChild(svgEl("line", {
       x1: lastPtX.toFixed(1), y1: lastPtY.toFixed(1), x2: x1, y2: yWhatIf.toFixed(1),
@@ -581,7 +904,49 @@ function renderBurnDownSvg(contract, proj) {
     svg.appendChild(svgEl("circle", { cx: x1, cy: yWhatIf, r: 5, fill: "var(--chart-whatif)" }));
   }
 
-  // Interactive checkpoint nodes (tab-accessible + hover/click)
+  const crosshair = svgEl("line", {
+    x1: xNow, y1: yTop, x2: xNow, y2: yBottom,
+    stroke: "var(--chart-axis)", "stroke-dasharray": "3 3", opacity: 0,
+  });
+  svg.appendChild(crosshair);
+
+  const scrubSurface = svgEl("rect", {
+    x: x0, y: yTop, width: x1 - x0, height: yBottom - yTop,
+    fill: "transparent", cursor: "crosshair",
+  });
+  scrubSurface.addEventListener("mousemove", (evt) => {
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const svgX = Math.max(x0, Math.min(x1, ((evt.clientX - rect.left) / rect.width) * 760));
+    const ratio = (svgX - x0) / (x1 - x0);
+    const dayAtCursor = Math.round(ratio * totalDays);
+    const allowAtCursor = Math.round(Number(contract.total_miles_allowed) * ratio);
+    const projAtCursor = svgX <= lastPtX
+      ? Math.round((Number(proj.miles_driven) * (svgX - x0)) / Math.max(1, lastPtX - x0))
+      : Math.round(Number(proj.miles_driven) + ((whatIfEnd - Number(proj.miles_driven)) * (svgX - lastPtX)) / Math.max(1, x1 - lastPtX));
+    const diff = projAtCursor - allowAtCursor;
+    crosshair.setAttribute("x1", svgX.toFixed(1));
+    crosshair.setAttribute("x2", svgX.toFixed(1));
+    crosshair.setAttribute("opacity", "1");
+    showInteractiveChartTooltip(
+      svgX,
+      mapY(projAtCursor),
+      `Day ${dayAtCursor} of ${totalDays}`,
+      diff > 0 ? `+${diff.toLocaleString()} over cap` : `${Math.abs(diff).toLocaleString()} under`,
+      diff > 0 ? "badge-warn" : "badge-ok",
+      [
+        ["Trajectory", `${projAtCursor.toLocaleString()} mi`],
+        ["Prorated cap", `${allowAtCursor.toLocaleString()} mi`],
+        ["End w/ what-if", `${Math.round(whatIfEnd).toLocaleString()} mi`],
+      ]
+    );
+  });
+  scrubSurface.addEventListener("mouseleave", () => {
+    crosshair.setAttribute("opacity", "0");
+    hideChartTooltip();
+  });
+  svg.appendChild(scrubSurface);
+
   for (const pt of pointCoords) {
     const dot = svgEl("circle", {
       cx: pt.px.toFixed(1),
@@ -594,13 +959,34 @@ function renderBurnDownSvg(contract, proj) {
       role: "button",
       "aria-label": `${pt.r.reading_date}: ${Number(pt.r.reading_miles).toLocaleString()} mi`,
     });
-    const title = `${pt.r.reading_date} (${pt.r.status})`;
-    const detail = `${Number(pt.r.reading_miles).toLocaleString()} mi odo | ${pt.drivenAtPt.toLocaleString()} driven | ${Number(pt.r.miles_per_day).toFixed(1)} mi/day`;
-    dot.addEventListener("mouseenter", () => showChartTooltip(title, detail));
-    dot.addEventListener("focus", () => showChartTooltip(title, detail));
-    dot.addEventListener("click", () => showChartTooltip(title, detail));
-    dot.addEventListener("mouseleave", hideChartTooltip);
-    dot.addEventListener("blur", hideChartTooltip);
+    const activatePt = () => {
+      crosshair.setAttribute("x1", pt.px.toFixed(1));
+      crosshair.setAttribute("x2", pt.px.toFixed(1));
+      crosshair.setAttribute("opacity", "1");
+      showInteractiveChartTooltip(
+        pt.px,
+        pt.py,
+        `${pt.r.reading_date} (${pt.r.status})`,
+        `${Number(pt.r.miles_per_day).toFixed(1)} mi/day`,
+        pt.r.status === "active" ? "badge-ok" : "badge-warn",
+        [
+          ["Odometer", `${Number(pt.r.reading_miles).toLocaleString()} mi`],
+          ["Driven total", `${pt.drivenAtPt.toLocaleString()} mi`],
+          ["Segment delta", `+${Number(pt.r.delta_miles).toLocaleString()} mi`],
+        ]
+      );
+    };
+    dot.addEventListener("mouseenter", activatePt);
+    dot.addEventListener("focus", activatePt);
+    dot.addEventListener("click", activatePt);
+    dot.addEventListener("mouseleave", () => {
+      crosshair.setAttribute("opacity", "0");
+      hideChartTooltip();
+    });
+    dot.addEventListener("blur", () => {
+      crosshair.setAttribute("opacity", "0");
+      hideChartTooltip();
+    });
     svg.appendChild(dot);
   }
 
@@ -748,7 +1134,13 @@ function describeExpiry(item) {
 
 function renderHitlCards() {
   const box = document.getElementById("hitl-container");
+  const pendingBadge = document.getElementById("hitl-pending-badge");
   box.replaceChildren();
+  const count = state.pendingConfirmations.length;
+  if (pendingBadge) {
+    pendingBadge.hidden = count === 0;
+    pendingBadge.textContent = `${count} Pending`;
+  }
   for (const item of state.pendingConfirmations) {
     const card = el("div", "hitl-card");
     card.appendChild(el("strong", "", `Approval Required: ${item.tool_name}`));
@@ -779,21 +1171,175 @@ function renderHitlCards() {
   }
 }
 
+function appendInlineMarkdown(parent, text) {
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
+  let lastIdx = 0;
+  let match;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+    }
+    const tok = match[0];
+    if (tok.startsWith("**") && tok.endsWith("**")) {
+      parent.appendChild(el("strong", "", tok.slice(2, -2)));
+    } else if (tok.startsWith("`") && tok.endsWith("`")) {
+      parent.appendChild(el("code", "", tok.slice(1, -1)));
+    } else if (tok.startsWith("*") && tok.endsWith("*")) {
+      const em = document.createElement("em");
+      em.textContent = tok.slice(1, -1);
+      parent.appendChild(em);
+    }
+    lastIdx = tokenRe.lastIndex;
+  }
+  if (lastIdx < text.length) {
+    parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+  }
+}
+
+function splitMarkdownTableRow(line) {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+}
+
+function renderMarkdownInto(container, markdown) {
+  container.replaceChildren();
+  const lines = String(markdown || "").replace(/\r\n/g, "\n").split("\n");
+  let i = 0;
+  while (i < lines.length) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+    if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
+      container.appendChild(document.createElement("hr"));
+      i += 1;
+      continue;
+    }
+    const headingMatch = /^(#{1,4})\s+(.*)$/.exec(trimmed);
+    if (headingMatch) {
+      const h = document.createElement(headingMatch[1].length <= 2 ? "h3" : "h4");
+      appendInlineMarkdown(h, headingMatch[2]);
+      container.appendChild(h);
+      i += 1;
+      continue;
+    }
+    if (/^>\s?/.test(trimmed)) {
+      const bq = document.createElement("blockquote");
+      const qLines = [];
+      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+        qLines.push(lines[i].trim().replace(/^>\s?/, ""));
+        i += 1;
+      }
+      appendInlineMarkdown(bq, qLines.join(" "));
+      container.appendChild(bq);
+      continue;
+    }
+    if (
+      trimmed.startsWith("|") &&
+      i + 1 < lines.length &&
+      /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])
+    ) {
+      const headers = splitMarkdownTableRow(trimmed);
+      i += 2;
+      const wrap = el("div", "md-table-wrap");
+      const table = el("table", "md-table");
+      const thead = document.createElement("thead");
+      const htr = document.createElement("tr");
+      for (const hdr of headers) {
+        const th = document.createElement("th");
+        appendInlineMarkdown(th, hdr);
+        htr.appendChild(th);
+      }
+      thead.appendChild(htr);
+      table.appendChild(thead);
+      const tbody = document.createElement("tbody");
+      while (i < lines.length && lines[i].trim().startsWith("|")) {
+        const cells = splitMarkdownTableRow(lines[i]);
+        const tr = document.createElement("tr");
+        headers.forEach((_, idx) => {
+          const td = document.createElement("td");
+          appendInlineMarkdown(td, cells[idx] || "");
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+        i += 1;
+      }
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      container.appendChild(wrap);
+      continue;
+    }
+    if (/^[-*]\s+/.test(trimmed)) {
+      const ul = document.createElement("ul");
+      while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
+        const li = document.createElement("li");
+        appendInlineMarkdown(li, lines[i].trim().replace(/^[-*]\s+/, ""));
+        ul.appendChild(li);
+        i += 1;
+      }
+      container.appendChild(ul);
+      continue;
+    }
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const ol = document.createElement("ol");
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        const li = document.createElement("li");
+        appendInlineMarkdown(li, lines[i].trim().replace(/^\d+\.\s+/, ""));
+        ol.appendChild(li);
+        i += 1;
+      }
+      container.appendChild(ol);
+      continue;
+    }
+    const paraLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^(#{1,4}\s+|[-*]\s+|\d+\.\s+|>\s?|\||-{3,}$|\*{3,}$)/.test(lines[i].trim())
+    ) {
+      paraLines.push(lines[i].trim());
+      i += 1;
+    }
+    const p = document.createElement("p");
+    appendInlineMarkdown(p, paraLines.join(" "));
+    container.appendChild(p);
+  }
+}
+
 function renderChat() {
   const list = document.getElementById("chat-list");
   list.replaceChildren();
   if (state.chatMessages.length === 0) {
     const welcome = el("div", "chat-msg");
-    welcome.appendChild(el("strong", "", "Concierge: "));
-    welcome.appendChild(document.createTextNode("Pick a prompt above or ask about turn-in vs. buyout math, a road trip, or logging a checkpoint."));
+    const roleBar = el("div", "chat-role-bar");
+    roleBar.appendChild(el("span", "", "MileWise Concierge"));
+    welcome.appendChild(roleBar);
+    const body = el("div", "md-body");
+    renderMarkdownInto(
+      body,
+      "Pick a prompt above or ask about **turn-in vs. buyout math**, a **road trip**, or **logging an odometer checkpoint**."
+    );
+    welcome.appendChild(body);
     list.appendChild(welcome);
     return;
   }
 
   for (const msg of state.chatMessages) {
     const bubble = el("div", msg.role === "user" ? "chat-msg chat-msg-user" : "chat-msg");
-    bubble.appendChild(el("strong", "", msg.role === "user" ? "You: " : "Concierge: "));
-    bubble.appendChild(document.createTextNode(msg.text));
+    const roleBar = el("div", "chat-role-bar");
+    roleBar.appendChild(el("span", "", msg.role === "user" ? "You" : "MileWise Concierge"));
+    if (msg.role !== "user" && Array.isArray(msg.tools) && msg.tools.length > 0) {
+      const uniqueTools = [...new Set(msg.tools)];
+      roleBar.appendChild(el("span", "badge badge-ok", `Grounded: ${uniqueTools[0]}`));
+    }
+    bubble.appendChild(roleBar);
+    if (msg.role === "user") {
+      bubble.appendChild(document.createTextNode(msg.text));
+    } else {
+      const body = el("div", "md-body");
+      renderMarkdownInto(body, msg.text);
+      bubble.appendChild(body);
+    }
     list.appendChild(bubble);
   }
   list.scrollTop = list.scrollHeight;
@@ -857,6 +1403,8 @@ async function loadDashboard(contractId = null) {
 
   renderHeader();
   setActiveTab(state.activeTab);
+  setActiveSubview(state.activeSubview);
+  setCopilotVisible(state.copilotVisible);
   renderKpisAndChart();
   renderLedger();
   renderTrips();
@@ -930,7 +1478,8 @@ async function submitChatPrompt(msg) {
     }
     state.sessionId = res.data.session_id;
     state.pendingConfirmations = res.data.pending_confirmations || [];
-    state.chatMessages.push({ role: "assistant", text: res.data.reply });
+    const usedTools = (res.data.tool_results || []).map((t) => t.tool).filter(Boolean);
+    state.chatMessages.push({ role: "assistant", text: res.data.reply, tools: usedTools });
     renderChat();
     renderHitlCards();
     await loadDashboard(state.contract ? state.contract.contract_id : null);
@@ -962,7 +1511,8 @@ async function resumeHitl(item, confirmed) {
     }
     state.pendingConfirmations = res.data.pending_confirmations || [];
     if (res.data.reply) {
-      state.chatMessages.push({ role: "assistant", text: res.data.reply });
+      const usedTools = (res.data.tool_results || []).map((t) => t.tool).filter(Boolean);
+      state.chatMessages.push({ role: "assistant", text: res.data.reply, tools: usedTools });
     }
     if (res.data.ok === false) {
       showToast(res.data.error || res.data.reply || "Confirmed action failed to apply.");
@@ -1186,15 +1736,48 @@ function wireEvents() {
       const future = new Date(Date.now() + 14 * 86_400_000);
       dateEl.value = future.toISOString().slice(0, 10);
     }
+    setActiveSubview("ledger");
     titleEl?.focus();
     titleEl?.scrollIntoView({ behavior: "smooth", block: "center" });
-    showToast("Prefilled Planned Trip form below; review date/title and click Add Trip to confirm.");
+    showToast("Prefilled Planned Trip form in Ledger & Trips; review date/title and click Add Trip to confirm.");
   });
 
   document.getElementById("whatif-ask-chat-btn")?.addEventListener("click", () => {
     const miles = state.whatIfTripMiles > 0 ? state.whatIfTripMiles : 600;
+    if (!state.copilotVisible) setCopilotVisible(true);
     submitChatPrompt(`Simulate a ${miles} mile trip vs. renting for $240.`);
   });
+
+  for (const svBtn of document.querySelectorAll("[data-subview]")) {
+    svBtn.addEventListener("click", () => {
+      setActiveSubview(svBtn.dataset.subview || "chart");
+    });
+  }
+
+  document.getElementById("copilot-toggle-btn")?.addEventListener("click", () => {
+    setCopilotVisible(!state.copilotVisible);
+  });
+
+  for (const modeBtn of document.querySelectorAll("[data-chart-mode]")) {
+    modeBtn.addEventListener("click", () => {
+      state.chartMode = modeBtn.dataset.chartMode === "cumulative" ? "cumulative" : "mom";
+      if (state.contract && state.projection) {
+        renderBurnDownSvg(state.contract, state.projection);
+      }
+    });
+  }
+
+  for (const rangeBtn of document.querySelectorAll("[data-chart-range]")) {
+    rangeBtn.addEventListener("click", () => {
+      const val = rangeBtn.dataset.chartRange;
+      state.chartRange = ["6m", "12m", "all"].includes(val) ? val : "12m";
+      if (state.contract && state.projection) {
+        renderBurnDownSvg(state.contract, state.projection);
+      }
+    });
+  }
+
+  window.addEventListener("resize", hideChartTooltip);
 
   // Burn-down interactive series visibility toggles
   for (const sBtn of document.querySelectorAll("[data-series]")) {

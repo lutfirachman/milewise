@@ -1,6 +1,6 @@
 # MileWise — Lease Mileage Concierge
 
-**Version:** `v0.3.0rc2` · **Framework:** Google ADK `2.17.1` · **Storage:** SQLite (Local) / Cloud Firestore (GCP)
+**Version:** `v0.3.0rc3` · **Framework:** Google ADK `2.17.1` · **Storage:** SQLite (Local) / Cloud Firestore (GCP)
 
 MileWise tracks vehicle lease mileage against prorated daily allowances, captures dashboard odometer photos ephemerally, flags anomalous odometer submissions before persistence, separates speculative trips from confirmed commitments, and computes deterministic Turn-In, Mileage Pre-Buy, and Lease Buyout comparisons.
 
@@ -24,6 +24,7 @@ flowchart LR
 
 - **Strict Math Determinism:** All mileage pace (`>=14d` `30d`/`90d` windows or contract baseline), overage penalties, break-even trip distances, and 4 anomaly detectors (`backwards_reading`, `daily_spike`, `pace_outlier_3x`, `adjacent_digit_transposition`) execute deterministically inside `LedgerService`.
 - **Bounded Orchestration + Read-Only `AgentTool`s:** `milewise_concierge` runs `EventsCompactionConfig(compaction_interval=5, overlap_size=1)` and `RunConfig(max_llm_calls=12)` (`90s` request timeout), while `contract_extractor` and `financial_strategist` stay isolated read-only `AgentTool`s (`mode="task"`, `disallow_transfer_to_parent/peers=True`, zero `transfer_to_agent` loops).
+- **Month-over-Month & Split Copilot UI (`v0.3.0rc3`):** Option B split workspace with tabbed analytics (`Pace & MoM Chart`, `Ledger & Trips`, `Buyout & What-If`), hoverable month-over-month bars with 3-month rolling average, and a collapsible formatted-Markdown Concierge rail.
 - **Ephemeral PDF & Camera Photo Extraction:** Uploaded lease PDFs (`<= 5 MB`, `<= 25 pages`) and dashboard odometer photos (`<= 8 MB` JPEG/PNG/WebP/HEIC via `POST /api/readings/extract-photo`) are processed strictly in memory and discarded immediately without saving raw media bytes.
 - **Fail-Closed Auth & Web Hardening:** Real Google OAuth 2.0/OIDC login with optional email/domain allowlists, HMAC-signed `HttpOnly`/`SameSite=Lax` cookies, strict `Content-Security-Policy`, `Origin`/`Referer` CSRF validation, and `textContent`-only DOM updates.
 - **Privacy-Preserving Observability:** Single-line structured JSON intent/outcome logs (SHA-256 hashed user IDs, regex PII scrubbing on chat ingress/logs/errors) plus OpenTelemetry tracing with `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=NO_CONTENT`.

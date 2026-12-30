@@ -4,6 +4,16 @@ All notable changes to **MileWise** are documented in this file.
 
 ---
 
+## `[0.3.0rc3]` — `2026-12-30`
+
+### Changed
+- **Trusted-Number Grounding & 1-Shot Auto-Recalc:** `MileWisePolicyPlugin` now treats numbers appearing in the active turn's user input, preloaded driver memory, and any non-error tool result as grounded (`app/security/prompt_patterns.py`, `app/plugins/policy_plugin.py`), triggers a 1-shot `calculate_mileage_projection` recalculation on ungrounded active-contract replies before falling back (`FALLBACK_UNGROUNDED_MATH_ACTIVE_CONTRACT_MESSAGE`), and reinforces follow-up/strategy tool invocation in `app/prompts/constitution.py`.
+- **Option B Split Workspace UI:** Overview now opens cleanly with a compact 4-KPI telemetry strip, tabbed left views (`Pace & MoM Chart`, `Ledger & Trips`, `Buyout & What-If`), a docked Quick Check-In bar, and a persistent collapsible Copilot rail (`#copilot-toggle-btn`).
+- **Interactive Month-over-Month & Burn-Down Chart:** Added a dynamic `Month-over-Month` bar view with 3-month rolling average, monthly budget line, `6M`/`12M`/`All` range controls, and hover/focus tooltips alongside interactive crosshair scrubbing on `Cumulative Burn-Down`.
+- **Formatted Markdown Concierge Replies:** Concierge messages render headings, lists, bold/code emphasis, and comparison tables safely using pure DOM construction (`renderMarkdownInto`), plus a grounded-tool badge.
+
+---
+
 ## `[0.3.0rc2]` — `2026-12-30`
 
 ### Security

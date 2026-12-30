@@ -40,6 +40,7 @@
       <div class="nav-actions">
         <label class="sr-only" for="contract-select">Active contract</label>
         <select id="contract-select" class="select-ctrl" hidden></select>
+        <button type="button" class="btn btn-quiet" id="copilot-toggle-btn" aria-pressed="true" hidden>Hide Copilot</button>
         <button type="button" class="btn btn-quiet" id="theme-toggle-btn" aria-pressed="false" title="Switch color theme">Night Drive</button>
         <span class="badge badge-user" id="user-badge">Checking session...</span>
         <a id="sign-in-link" class="btn btn-primary" href="/auth/login" hidden>Sign In</a>
@@ -74,204 +75,238 @@
     <main id="panel-dashboard" hidden>
       <section id="empty-contract-card" class="card empty-card" hidden>
         <h2 class="card-title">No lease contract saved yet</h2>
-        <p class="kpi-sub">Drop your dealer PDF or enter lease terms manually in Add Lease to activate live pacing, burn-down curves, and buyout comparisons.</p>
+        <p class="kpi-sub">Drop your dealer PDF or enter lease terms manually in Add Lease to activate live pacing, month-over-month charts, and buyout comparisons.</p>
         <div class="hitl-actions">
           <button type="button" class="btn btn-primary" id="empty-goto-upload-btn">Add First Lease</button>
         </div>
       </section>
 
       <div id="dashboard-content">
-        <section class="hero-band" aria-label="Mileage cockpit and decision workbench">
-          <article class="card hero-telemetry-card">
-            <div class="card-header">
-              <div>
-                <h2 class="card-title" id="hero-vehicle-title">Contract Mileage Pace</h2>
-                <p class="kpi-sub" id="hero-contract-dates">Loading schedule...</p>
-              </div>
-              <span id="hero-pace-badge" class="badge badge-ok">On Track</span>
-            </div>
-
-            <div class="gauge-stage">
-              <svg id="mileage-gauge-svg" class="gauge-svg" viewBox="0 0 320 185" role="img" aria-label="Semi-arc mileage allowance utilization gauge"></svg>
-              <div class="gauge-readout">
-                <div class="gauge-eyebrow">Driven vs. Allowance</div>
-                <div class="kpi-value gauge-main-value" id="kpi-driven">--</div>
-                <div class="kpi-sub" id="kpi-driven-sub">--</div>
-              </div>
-            </div>
-
-            <div class="telemetry-strip">
-              <div class="telemetry-cell">
-                <div class="kpi-label">Trailing Pace vs. Budget</div>
-                <div class="telemetry-val" id="kpi-pace">--</div>
-                <div class="kpi-sub" id="kpi-pace-sub">--</div>
-              </div>
-              <div class="telemetry-cell">
-                <div class="kpi-label">Projected Maturity Total</div>
-                <div class="telemetry-val" id="kpi-projected">--</div>
-                <div class="kpi-sub" id="kpi-projected-sub">--</div>
-              </div>
-              <div class="telemetry-cell">
-                <div class="kpi-label">Estimated Turn-In Cost</div>
-                <div class="telemetry-val" id="kpi-lease-end">--</div>
-                <div class="kpi-sub" id="kpi-lease-end-sub">--</div>
-              </div>
-            </div>
-          </article>
-
-          <section class="card workbench-card" aria-labelledby="workbench-heading">
-            <div class="card-header">
-              <div>
-                <h2 class="card-title" id="workbench-heading">Quick Log &amp; What-If Workbench</h2>
-                <p class="kpi-sub">Check in today's odometer or test how trips and market value change lease-end math.</p>
-              </div>
-            </div>
-
-            <form id="quick-odo-form" class="quick-odo-bar" aria-label="Quick odometer check-in">
-              <label class="field-inline">
-                <span>Odometer (mi)</span>
-                <input id="quick-odo-miles" type="number" min="0" max="999999" placeholder="e.g. 14250" required />
-              </label>
-              <label class="field-inline">
-                <span>Date</span>
-                <input id="quick-odo-date" type="date" required />
-              </label>
-              <button type="submit" class="btn btn-primary" id="quick-odo-btn">Check In</button>
-              <div class="quick-odo-scan-row">
-                <input id="quick-odo-photo" type="file" accept="image/*" capture="environment" hidden />
-                <button type="button" class="btn btn-sm btn-quiet" id="quick-odo-scan-btn">Scan Photo</button>
-                <span id="quick-odo-scan-status" class="kpi-sub" aria-live="polite">Ephemeral camera scan (photo discarded immediately)</span>
-              </div>
-            </form>
-
-            <div class="whatif-box">
-              <div class="whatif-head">
-                <label for="whatif-trip-slider"><strong>Road-Trip Simulator</strong>: <span id="whatif-trip-val" class="tabular-num">+0 mi</span></label>
-                <span id="whatif-trip-cost" class="badge badge-ok tabular-num">+$0 est. excess</span>
-              </div>
-              <input id="whatif-trip-slider" class="range-slider" type="range" min="0" max="5000" step="50" value="0" />
-              <div class="whatif-subrow">
-                <span class="kpi-sub">What-if projected end: <strong id="whatif-projected-end" class="tabular-num">--</strong></span>
-                <div class="hitl-actions">
-                  <button type="button" class="btn btn-sm" id="whatif-add-trip-btn" disabled>Save Trip</button>
-                  <button type="button" class="btn btn-sm btn-quiet" id="whatif-ask-chat-btn">Compare vs. Rental</button>
+        <div id="split-workspace" class="split-workspace">
+          <div id="telemetry-main" class="telemetry-main">
+            <section class="card cockpit-strip" aria-label="Contract mileage telemetry summary">
+              <div class="cockpit-top">
+                <div class="cockpit-gauge-wrap">
+                  <svg id="mileage-gauge-svg" class="gauge-svg gauge-svg-compact" viewBox="0 0 320 185" role="img" aria-label="Semi-arc mileage allowance utilization gauge"></svg>
                 </div>
-              </div>
-            </div>
-
-            <div class="matrix-block">
-              <div class="matrix-inputs">
-                <label>Est. Market ($)
-                  <input id="whatif-market-input" type="number" min="0" step="250" />
-                </label>
-                <label>Pre-Buy ($/mi)
-                  <input id="whatif-prebuy-input" type="number" min="0" max="5" step="0.01" />
-                </label>
-                <label>Sales Tax (%)
-                  <input id="whatif-tax-input" type="number" min="0" max="20" step="0.25" value="8.5" />
-                </label>
-              </div>
-              <div class="table-wrap">
-                <table class="matrix-table" aria-label="Lease-end options comparison">
-                  <thead>
-                    <tr>
-                      <th>Lease-End Option</th>
-                      <th>Net Outlay</th>
-                      <th>Comparison Note</th>
-                    </tr>
-                  </thead>
-                  <tbody id="decision-matrix-body"></tbody>
-                </table>
-              </div>
-              <p class="matrix-disclaimer">Informational estimate only; verify payoff quotes and tax rules with your lessor before transacting.</p>
-            </div>
-          </section>
-        </section>
-
-        <section class="card chart-card" aria-labelledby="chart-heading">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title" id="chart-heading">Will I finish under my mileage cap?</h2>
-              <p class="kpi-sub">Hover or focus points to inspect recorded check-ins, linear pace, confirmed trips, and your What-If slider delta.</p>
-            </div>
-            <div class="chart-controls">
-              <div class="filter-bar" role="group" aria-label="Toggle chart series">
-                <button type="button" class="pill pill-series" data-series="allowance" aria-pressed="true"><span class="swatch swatch-allowance" aria-hidden="true"></span>Allowance</button>
-                <button type="button" class="pill pill-series" data-series="actual" aria-pressed="true"><span class="swatch swatch-actual" aria-hidden="true"></span>Actual</button>
-                <button type="button" class="pill pill-series" data-series="baseline" aria-pressed="true"><span class="swatch swatch-baseline" aria-hidden="true"></span>Baseline</button>
-                <button type="button" class="pill pill-series" data-series="planned" aria-pressed="true"><span class="swatch swatch-planned" aria-hidden="true"></span>Planned</button>
-                <button type="button" class="pill pill-series" data-series="whatif" aria-pressed="true"><span class="swatch swatch-whatif" aria-hidden="true"></span>What-If</button>
-              </div>
-              <span id="chart-delta-badge" class="badge">On track</span>
-            </div>
-          </div>
-          <div class="chart-wrap">
-            <svg id="burn-down-svg" class="chart-svg" viewBox="0 0 760 270" role="img" aria-label="Interactive lease burn-down chart comparing allowance against actual check-ins, baseline projection, planned trips, and what-if slider"></svg>
-            <div id="chart-tooltip" class="chart-tooltip" hidden role="status"></div>
-          </div>
-        </section>
-
-        <div class="workspace-grid">
-          <div class="stack-col">
-            <section class="card" aria-labelledby="ledger-heading">
-              <div class="card-header">
-                <div class="ledger-title-group">
-                  <h2 class="card-title" id="ledger-heading">Odometer Ledger</h2>
-                  <span id="ledger-count-badge" class="badge">0 entries</span>
-                </div>
-                <div class="ledger-toolbar">
-                  <label class="sr-only" for="ledger-search">Search notes or dates</label>
-                  <input id="ledger-search" class="search-ctrl" type="search" placeholder="Filter notes or dates..." />
-                  <div class="filter-bar" role="group" aria-label="Filter odometer readings">
-                    <button type="button" class="pill" data-filter="all" aria-pressed="true">All</button>
-                    <button type="button" class="pill" data-filter="active" aria-pressed="false">Active</button>
-                    <button type="button" class="pill" data-filter="anomalous" aria-pressed="false">Anomalous</button>
-                    <button type="button" class="pill" data-filter="voided" aria-pressed="false">Voided</button>
+                <div class="cockpit-meta">
+                  <div class="cockpit-head-row">
+                    <div>
+                      <h2 class="card-title" id="hero-vehicle-title">Contract Mileage Pace</h2>
+                      <p class="kpi-sub" id="hero-contract-dates">Loading schedule...</p>
+                    </div>
+                    <span id="hero-pace-badge" class="badge badge-ok">On Track</span>
                   </div>
-                  <button type="button" class="btn btn-sm btn-quiet" id="expand-all-notes-btn" aria-pressed="false">Expand All Notes</button>
+
+                  <div class="kpi-strip-4">
+                    <div class="telemetry-cell">
+                      <div class="kpi-label">Miles Driven vs. Cap</div>
+                      <div class="telemetry-val" id="kpi-driven">--</div>
+                      <div class="kpi-sub" id="kpi-driven-sub">--</div>
+                    </div>
+                    <div class="telemetry-cell">
+                      <div class="kpi-label">Trailing Pace vs. Budget</div>
+                      <div class="telemetry-val" id="kpi-pace">--</div>
+                      <div class="kpi-sub" id="kpi-pace-sub">--</div>
+                    </div>
+                    <div class="telemetry-cell">
+                      <div class="kpi-label">Projected Maturity Total</div>
+                      <div class="telemetry-val" id="kpi-projected">--</div>
+                      <div class="kpi-sub" id="kpi-projected-sub">--</div>
+                    </div>
+                    <div class="telemetry-cell">
+                      <div class="kpi-label">Estimated Turn-In Cost</div>
+                      <div class="telemetry-val" id="kpi-lease-end">--</div>
+                      <div class="kpi-sub" id="kpi-lease-end-sub">--</div>
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div class="table-wrap table-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th><button type="button" data-sort="date">Date <span class="sort-ind" id="sort-ind-date"></span></button></th>
-                      <th><button type="button" data-sort="miles">Odometer <span class="sort-ind" id="sort-ind-miles"></span></button></th>
-                      <th><button type="button" data-sort="delta">Delta <span class="sort-ind" id="sort-ind-delta"></span></button></th>
-                      <th><button type="button" data-sort="pace">Pace <span class="sort-ind" id="sort-ind-pace"></span></button></th>
-                      <th>Status</th>
-                      <th>Notes &amp; Audit</th>
-                    </tr>
-                  </thead>
-                  <tbody id="ledger-tbody"></tbody>
-                </table>
               </div>
             </section>
 
-            <section class="card" aria-labelledby="trips-heading">
-              <div class="card-header">
-                <h2 class="card-title" id="trips-heading">Confirmed Planned Trips</h2>
-                <span id="trips-total-badge" class="badge tabular-num">0 mi scheduled</span>
-              </div>
-              <div id="trips-list" class="trips-list"></div>
-              <form id="trip-form" class="chat-form" aria-label="Add planned trip">
-                <label class="sr-only" for="trip-title">Trip title</label>
-                <input id="trip-title" type="text" placeholder="Trip title (e.g., Lake Tahoe)" required />
-                <label class="sr-only" for="trip-miles">Trip miles</label>
-                <input id="trip-miles" type="number" min="1" max="50000" placeholder="Miles" required />
-                <label class="sr-only" for="trip-date">Planned date</label>
-                <input id="trip-date" type="date" required />
-                <button type="submit" class="btn">Add Trip</button>
-              </form>
+            <div class="subview-bar" role="tablist" aria-label="Overview workspace panels">
+              <button type="button" class="tab-btn tab-btn-active" id="subview-btn-chart" data-subview="chart" role="tab" aria-selected="true" aria-pressed="true">Pace &amp; MoM Chart</button>
+              <button type="button" class="tab-btn" id="subview-btn-ledger" data-subview="ledger" role="tab" aria-selected="false" aria-pressed="false">Ledger &amp; Trips</button>
+              <button type="button" class="tab-btn" id="subview-btn-whatif" data-subview="whatif" role="tab" aria-selected="false" aria-pressed="false">Buyout &amp; What-If</button>
+            </div>
+
+            <section id="subview-chart" class="subview-section" aria-labelledby="chart-heading">
+              <section class="card chart-card">
+                <div class="card-header">
+                  <div>
+                    <h2 class="card-title" id="chart-heading">Month-over-Month &amp; Burn-Down Telemetry</h2>
+                    <p class="kpi-sub" id="chart-subtitle">Hover or focus any month column to inspect miles driven, monthly budget variance, and MoM deltas.</p>
+                  </div>
+                  <div class="chart-controls">
+                    <div class="filter-bar" role="group" aria-label="Chart view mode">
+                      <button type="button" class="pill" data-chart-mode="mom" aria-pressed="true">Month-over-Month</button>
+                      <button type="button" class="pill" data-chart-mode="cumulative" aria-pressed="false">Cumulative Burn-Down</button>
+                    </div>
+                    <div id="mom-range-group" class="filter-bar" role="group" aria-label="Month range window">
+                      <button type="button" class="pill" data-chart-range="6m" aria-pressed="false">6M</button>
+                      <button type="button" class="pill" data-chart-range="12m" aria-pressed="true">12M</button>
+                      <button type="button" class="pill" data-chart-range="all" aria-pressed="false">All + Planned</button>
+                    </div>
+                    <div id="burndown-series-group" class="filter-bar" role="group" aria-label="Toggle burn-down series" hidden>
+                      <button type="button" class="pill pill-series" data-series="allowance" aria-pressed="true"><span class="swatch swatch-allowance" aria-hidden="true"></span>Allowance</button>
+                      <button type="button" class="pill pill-series" data-series="actual" aria-pressed="true"><span class="swatch swatch-actual" aria-hidden="true"></span>Actual</button>
+                      <button type="button" class="pill pill-series" data-series="baseline" aria-pressed="true"><span class="swatch swatch-baseline" aria-hidden="true"></span>Baseline</button>
+                      <button type="button" class="pill pill-series" data-series="planned" aria-pressed="true"><span class="swatch swatch-planned" aria-hidden="true"></span>Planned</button>
+                      <button type="button" class="pill pill-series" data-series="whatif" aria-pressed="true"><span class="swatch swatch-whatif" aria-hidden="true"></span>What-If</button>
+                    </div>
+                    <span id="chart-delta-badge" class="badge">On track</span>
+                  </div>
+                </div>
+
+                <div id="chart-legend-mom" class="chart-legend-row">
+                  <span class="legend-item"><span class="legend-swatch swatch-mom-ok"></span>Under monthly budget</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-mom-over"></span>Over monthly budget</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-mom-plan"></span>Scheduled planned trips</span>
+                  <span class="legend-item"><span class="legend-line swatch-mom-avg"></span>3-mo rolling avg</span>
+                  <span class="legend-item"><span class="legend-dashed swatch-mom-budget"></span>Monthly linear cap</span>
+                </div>
+
+                <div class="chart-wrap">
+                  <svg id="burn-down-svg" class="chart-svg" viewBox="0 0 760 270" role="img" aria-label="Interactive month-over-month and cumulative lease mileage chart"></svg>
+                  <div id="chart-tooltip" class="chart-tooltip" hidden role="status"></div>
+                </div>
+
+                <form id="quick-odo-form" class="quick-odo-dock" aria-label="Quick odometer check-in">
+                  <div class="quick-odo-fields">
+                    <label class="field-inline">
+                      <span>Odometer (mi)</span>
+                      <input id="quick-odo-miles" type="number" min="0" max="999999" placeholder="e.g. 14250" required />
+                    </label>
+                    <label class="field-inline">
+                      <span>Date</span>
+                      <input id="quick-odo-date" type="date" required />
+                    </label>
+                    <button type="submit" class="btn btn-primary" id="quick-odo-btn">Check In</button>
+                  </div>
+                  <div class="quick-odo-scan-row">
+                    <input id="quick-odo-photo" type="file" accept="image/*" capture="environment" hidden />
+                    <button type="button" class="btn btn-sm btn-quiet" id="quick-odo-scan-btn">Scan Photo</button>
+                    <span id="quick-odo-scan-status" class="kpi-sub" aria-live="polite">Ephemeral camera scan (photo discarded immediately)</span>
+                  </div>
+                </form>
+              </section>
+            </section>
+
+            <section id="subview-ledger" class="subview-section stack-col" hidden aria-labelledby="ledger-heading">
+              <section class="card">
+                <div class="card-header">
+                  <div class="ledger-title-group">
+                    <h2 class="card-title" id="ledger-heading">Odometer Ledger</h2>
+                    <span id="ledger-count-badge" class="badge">0 entries</span>
+                  </div>
+                  <div class="ledger-toolbar">
+                    <label class="sr-only" for="ledger-search">Search notes or dates</label>
+                    <input id="ledger-search" class="search-ctrl" type="search" placeholder="Filter notes or dates..." />
+                    <div class="filter-bar" role="group" aria-label="Filter odometer readings">
+                      <button type="button" class="pill" data-filter="all" aria-pressed="true">All</button>
+                      <button type="button" class="pill" data-filter="active" aria-pressed="false">Active</button>
+                      <button type="button" class="pill" data-filter="anomalous" aria-pressed="false">Anomalous</button>
+                      <button type="button" class="pill" data-filter="voided" aria-pressed="false">Voided</button>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-quiet" id="expand-all-notes-btn" aria-pressed="false">Expand All Notes</button>
+                  </div>
+                </div>
+                <div class="table-wrap table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th><button type="button" data-sort="date">Date <span class="sort-ind" id="sort-ind-date"></span></button></th>
+                        <th><button type="button" data-sort="miles">Odometer <span class="sort-ind" id="sort-ind-miles"></span></button></th>
+                        <th><button type="button" data-sort="delta">Delta <span class="sort-ind" id="sort-ind-delta"></span></button></th>
+                        <th><button type="button" data-sort="pace">Pace <span class="sort-ind" id="sort-ind-pace"></span></button></th>
+                        <th>Status</th>
+                        <th>Notes &amp; Audit</th>
+                      </tr>
+                    </thead>
+                    <tbody id="ledger-tbody"></tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section class="card" aria-labelledby="trips-heading">
+                <div class="card-header">
+                  <h2 class="card-title" id="trips-heading">Confirmed Planned Trips</h2>
+                  <span id="trips-total-badge" class="badge tabular-num">0 mi scheduled</span>
+                </div>
+                <div id="trips-list" class="trips-list"></div>
+                <form id="trip-form" class="chat-form" aria-label="Add planned trip">
+                  <label class="sr-only" for="trip-title">Trip title</label>
+                  <input id="trip-title" type="text" placeholder="Trip title (e.g., Lake Tahoe)" required />
+                  <label class="sr-only" for="trip-miles">Trip miles</label>
+                  <input id="trip-miles" type="number" min="1" max="50000" placeholder="Miles" required />
+                  <label class="sr-only" for="trip-date">Planned date</label>
+                  <input id="trip-date" type="date" required />
+                  <button type="submit" class="btn">Add Trip</button>
+                </form>
+              </section>
+            </section>
+
+            <section id="subview-whatif" class="subview-section" hidden aria-labelledby="workbench-heading">
+              <section class="card workbench-card">
+                <div class="card-header">
+                  <div>
+                    <h2 class="card-title" id="workbench-heading">Road-Trip Simulator &amp; Lease-End Buyout Matrix</h2>
+                    <p class="kpi-sub">Test how speculative trips and vehicle market value affect turn-in, pre-buy, and buyout math.</p>
+                  </div>
+                </div>
+
+                <div class="whatif-box">
+                  <div class="whatif-head">
+                    <label for="whatif-trip-slider"><strong>Road-Trip Simulator</strong>: <span id="whatif-trip-val" class="tabular-num">+0 mi</span></label>
+                    <span id="whatif-trip-cost" class="badge badge-ok tabular-num">+$0 est. excess</span>
+                  </div>
+                  <input id="whatif-trip-slider" class="range-slider" type="range" min="0" max="5000" step="50" value="0" />
+                  <div class="whatif-subrow">
+                    <span class="kpi-sub">What-if projected end: <strong id="whatif-projected-end" class="tabular-num">--</strong></span>
+                    <div class="hitl-actions">
+                      <button type="button" class="btn btn-sm" id="whatif-add-trip-btn" disabled>Save Trip</button>
+                      <button type="button" class="btn btn-sm btn-quiet" id="whatif-ask-chat-btn">Compare vs. Rental</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="matrix-block">
+                  <div class="matrix-inputs">
+                    <label>Est. Market ($)
+                      <input id="whatif-market-input" type="number" min="0" step="250" />
+                    </label>
+                    <label>Pre-Buy ($/mi)
+                      <input id="whatif-prebuy-input" type="number" min="0" max="5" step="0.01" />
+                    </label>
+                    <label>Sales Tax (%)
+                      <input id="whatif-tax-input" type="number" min="0" max="20" step="0.25" value="8.5" />
+                    </label>
+                  </div>
+                  <div class="table-wrap">
+                    <table class="matrix-table" aria-label="Lease-end options comparison">
+                      <thead>
+                        <tr>
+                          <th>Lease-End Option</th>
+                          <th>Net Outlay</th>
+                          <th>Comparison Note</th>
+                        </tr>
+                      </thead>
+                      <tbody id="decision-matrix-body"></tbody>
+                    </table>
+                  </div>
+                  <p class="matrix-disclaimer">Informational estimate only; verify payoff quotes and tax rules with your lessor before transacting.</p>
+                </div>
+              </section>
             </section>
           </div>
 
-          <aside class="card concierge-card" aria-labelledby="concierge-heading">
+          <aside id="copilot-rail" class="card concierge-card" aria-labelledby="concierge-heading">
             <div class="card-header">
               <div>
                 <h2 class="card-title" id="concierge-heading">Concierge &amp; Approvals</h2>
-                <p class="kpi-sub">Deterministic ADK tool execution with approval gates for mutations.</p>
+                <p class="kpi-sub">Formatted Markdown insights grounded in deterministic ADK tools.</p>
               </div>
+              <span id="hitl-pending-badge" class="badge badge-warn" hidden>0 Pending</span>
             </div>
 
             <div id="hitl-container" aria-live="polite"></div>

@@ -1,6 +1,6 @@
 # MileWise User Guide
 
-**Version:** `1.2.0` (`v0.3.0rc2` app) · **Last Updated:** `2026-12-30`
+**Version:** `1.3.0` (`v0.3.0rc3` app) · **Last Updated:** `2026-12-30`
 
 MileWise is an ADK-powered Lease Mileage Concierge that pairs deterministic lease math (`LedgerService`) with cautious Gemini agents, Human-in-the-Loop (HITL) approvals, and privacy-first ephemeral PDF parsing.
 
@@ -51,14 +51,13 @@ gcloud compute start-iap-tunnel milewise-bastion 8080 \
 
 ---
 
-## 3. Overview Dashboard, Burn-Down Chart & KPIs
+## 3. Overview Split Workspace, Month-over-Month & Burn-Down Charts
 
 ![MileWise Overview Dashboard](../images/01-dashboard-overview.png)
 
-- **Miles Driven / Allowance:** Shows actual driven mileage above your contract start odometer against your total contracted miles.
-- **Trailing Pace vs. Budget:** Computes your `30-day` trailing daily driving rate (`90-day` fallback if sparse) versus your contracted daily allowance (`total_miles_allowed / total_days`).
-- **Projected End Miles:** Displays both your **Baseline Projection** (`miles_driven + pace * remaining_days`) and **Planned Trips Total** (`Baseline + confirmed future trips`) without blending speculative chat trips.
-- **Burn-Down Chart:** Compares linear contract allowance (dashed green) against actual progress (blue), baseline trajectory (dashed amber), and confirmed planned trips (solid red).
+- **Compact Cockpit Strip:** Shows vehicle schedule, utilization semi-arc gauge, **Miles Driven vs. Cap**, **Trailing Pace vs. Budget**, **Projected Maturity Total**, and **Estimated Turn-In Cost** above lightweight sub-tabs (**Pace & MoM Chart**, **Ledger & Trips**, **Buyout & What-If**).
+- **Month-over-Month & Cumulative Burn-Down Chart:** Defaults to **Month-over-Month** bars color-coded against your monthly linear budget with a `3-mo` rolling average (`6M`, `12M`, `All + Planned`), plus a one-click switch to **Cumulative Burn-Down** with interactive crosshair scrubbing. Hover or focus any month column to inspect miles driven, monthly budget variance, MoM change, and ending odometer.
+- **Persistent Collapsible Copilot:** Keep **Concierge & Approvals** pinned on the right while inspecting charts, ledger entries, or buyout scenarios on the left, or click **Hide Copilot** for full-width analytics.
 - **Stale Odometer Alert:** Appears automatically whenever your latest active reading is older than `30 days`.
 
 ---

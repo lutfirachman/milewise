@@ -10,4 +10,5 @@ max_instance_count    = 2
 # Optional Option 2 internal ingress (Regional Internal ALB + IAP Bastion OIDC Proxy)
 enable_internal_access = false
 bastion_zone           = "us-central1-a"
+iap_local_port         = 8080
 iap_tunnel_members     = ["user:driver@example.com"]

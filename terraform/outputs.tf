@@ -44,8 +44,8 @@ output "bastion_zone" {
 }
 
 output "iap_tunnel_command" {
-  description = "Command to tunnel localhost:8080 to the IAP bastion OIDC proxy when enable_internal_access is true."
+  description = "Command to tunnel localhost (var.iap_local_port) to the IAP bastion OIDC proxy when enable_internal_access is true."
   value = var.enable_internal_access ? (
-    "gcloud compute start-iap-tunnel ${google_compute_instance.bastion[0].name} 8080 --local-host-port=localhost:8080 --zone=${google_compute_instance.bastion[0].zone} --project=${var.project_id}"
+    "gcloud compute start-iap-tunnel ${google_compute_instance.bastion[0].name} 8080 --local-host-port=localhost:${var.iap_local_port} --zone=${google_compute_instance.bastion[0].zone} --project=${var.project_id}"
   ) : null
 }

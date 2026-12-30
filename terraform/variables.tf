@@ -84,3 +84,9 @@ variable "iap_tunnel_members" {
   type        = list(string)
   default     = []
 }
+
+variable "iap_local_port" {
+  description = "Local workstation port used in the generated start-iap-tunnel command (match the port in public_base_url)."
+  type        = number
+  default     = 8080
+}

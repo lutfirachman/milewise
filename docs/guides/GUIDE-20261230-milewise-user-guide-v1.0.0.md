@@ -47,6 +47,8 @@ gcloud compute start-iap-tunnel milewise-bastion 8080 \
   --project=your-gcp-project-id
 ```
 
+- **Local port conflict?** If `8080` is already bound on your workstation, set `iap_local_port` and `public_base_url` (for example `8180` and `http://localhost:8180`) in Terraform and register `http://localhost:<PORT>/auth/callback` in Cloud Console.
+
 ---
 
 ## 3. Overview Dashboard, Burn-Down Chart & KPIs

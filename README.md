@@ -1,6 +1,6 @@
 # MileWise — Lease Mileage Concierge
 
-**Version:** `v0.3.0rc1` · **Framework:** Google ADK `2.17.1` · **Storage:** SQLite (Local) / Cloud Firestore (GCP)
+**Version:** `v0.3.0rc2` · **Framework:** Google ADK `2.17.1` · **Storage:** SQLite (Local) / Cloud Firestore (GCP)
 
 MileWise tracks vehicle lease mileage against prorated daily allowances, captures dashboard odometer photos ephemerally, flags anomalous odometer submissions before persistence, separates speculative trips from confirmed commitments, and computes deterministic Turn-In, Mileage Pre-Buy, and Lease Buyout comparisons.
 
@@ -35,7 +35,7 @@ flowchart LR
 | Category | Implementation Evidence | Verification |
 | --- | --- | --- |
 | **Tool & Interface** | 11 typed ADK tools (`list_my_contracts`, `list_recent_readings`, domain read/write tools), Pydantic v2 cross-field schemas, pre-validated HITL `void` | `tests/unit/test_tools_and_contracts.py`, `tests/unit/test_v020_audit_regressions.py`, `tests/invariants/test_tool_docstrings.py` |
-| **Context & Memory** | Per-turn `InstructionProvider`s, sliding compaction `(5, 1)`, SQLite/Vertex sessions, best-effort `after_run_callback` memory enqueue | `tests/integration/test_m0_adk_spike.py`, `tests/integration/test_agent_orchestration_and_plugins.py` |
+| **Context & Memory** | Per-turn `InstructionProvider`s, sliding compaction `(5, 1)`, SQLite/Vertex sessions, best-effort `after_run_callback` memory enqueue (driver turns only), bounded `SafePreloadMemoryTool` recall (`1.5s`, sanitized, no recalled figures) | `tests/integration/test_m0_adk_spike.py`, `tests/integration/test_agent_orchestration_and_plugins.py`, `tests/security/test_rc2_memory_and_policy_hardening.py` |
 | **Orchestration & HITL** | Flash root + 2 Pro `AgentTool`s (`max_llm_calls=12`, `90s` timeout), deduped confirmation gates, real error propagation | `tests/integration/test_dashboard_api.py`, `tests/integration/test_v020_chat_hitl_and_photo.py`, `evals/hitl_trajectory.evalset.json` |
 | **Observability & PII** | `MileWiseObservabilityPlugin` intent/outcome JSON logs + OTel spans (`NO_CONTENT`), ingress `PiiRedactor`, ephemeral PDF discard | `tests/security/test_pii_redactor.py`, `tests/security/test_agent_security_plugins.py` |
 | **Infra & CI/CD** | Parameterized Terraform (`terraform/`) w/ `restricted_org` & `public` profiles, Secret Manager, GitHub Actions CI + Firestore emulator + live `adk eval` | `terraform validate`, `.github/workflows/ci.yml`, `evals/golden_dataset.evalset.json` |

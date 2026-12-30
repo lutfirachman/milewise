@@ -1,6 +1,6 @@
 # MileWise User Guide
 
-**Version:** `1.1.0` (`v0.2.0` app) · **Last Updated:** `2026-12-30`
+**Version:** `1.2.0` (`v0.3.0rc2` app) · **Last Updated:** `2026-12-30`
 
 MileWise is an ADK-powered Lease Mileage Concierge that pairs deterministic lease math (`LedgerService`) with cautious Gemini agents, Human-in-the-Loop (HITL) approvals, and privacy-first ephemeral PDF parsing.
 
@@ -97,6 +97,13 @@ gcloud compute start-iap-tunnel milewise-bastion 8080 \
 
 - **Ask Questions Safely:** Ask *"Compare turn-in vs buyout"* or *"How much will a 600 mile trip cost?"* — `LedgerService` runs deterministic math and shows explicit Turn-In, Pre-Buy, and Lease Buyout comparisons with informational disclaimers.
 - **HITL Action Cards:** Whenever the concierge proposes saving a contract, logging an anomalous reading, voiding an entry, or adding a planned trip, execution pauses cleanly and displays an **Approve / Reject** confirmation card with exact locked arguments.
+- **Approval Expiry:** An unanswered card expires after `10` further chat messages or `24 hours`, whichever comes first. Each card shows how many messages and how much time it has left. Approving an expired card returns `409`; ask the concierge again to get a fresh card.
+- **Sending Several Messages:** You can keep typing while the concierge is working. The status line shows the **Active** request and any **Queued** ones, and they are answered in order within the same conversation.
+- **Memory Across Chats:** The concierge remembers driving habits you mention (for example, *"I drive to Tahoe most weekends"*) and can recall them in later conversations.
+  - Only what you typed is remembered, after PII scrubbing. Concierge replies are not stored.
+  - Remembered habits are advisory. They never change your projection unless you add a planned trip and approve it.
+  - Mileage and cost figures are never recalled from memory. The concierge reruns the calculator on every turn that quotes one, so a follow-up question may trigger a fresh calculation.
+  - Memory needs a configured memory backend (Vertex AI Memory Bank on Google Cloud). Local development keeps it in process memory only, so it resets on restart.
 - **PII Protection:** Driver license numbers, VINs, emails, and phone numbers pasted into chat are scrubbed automatically before session persistence or memory indexing.
 
 ---
@@ -112,7 +119,9 @@ gcloud compute start-iap-tunnel milewise-bastion 8080 \
 | **HTTP `401 Authentication required`** | Missing or expired signed session cookie | Click **Sign In** again; verify `MILEWISE_SESSION_SECRET` stayed constant across restarts |
 | **HTTP `403 Origin rejected by CSRF policy`** | `PUBLIC_BASE_URL` mismatches browser URL | Set `PUBLIC_BASE_URL` to match the exact scheme + host users visit |
 | **HTTP `413` or `400` on PDF upload** | File exceeds `5 MB`, exceeds `25 pages`, is encrypted, or lacks `%PDF-` header | Export an unencrypted PDF under size/page limits or enter contract terms manually |
-| **HTTP `409 Confirmation request is stale`** | HITL card was already approved/rejected in another tab | Refresh the dashboard to load the latest ledger state |
+| **HTTP `409 Confirmation request has expired or was already resolved`** | HITL card expired (`10` messages or `24 hours`) or was already approved/rejected in another tab | Refresh the dashboard, then ask the concierge again if you still want the action |
+| **Reply says the calculator must run first** | A reply tried to quote a mileage or cost figure without a calculation in that turn | Ask the concierge to calculate your projection or comparison again |
+| **HTTP `422 Message is empty after removing reserved markup`** | The message contained only reserved `<PAST_CONVERSATIONS>` markup | Rephrase the message in plain text |
 
 ---
 

@@ -338,7 +338,7 @@ async def test_policy_plugin_allows_draft_response_without_persisting_calc_flag(
       tool_context=ctx,  # type: ignore[arg-type]
       result={"action_type": "lessor_prebuy_email", "requires_manual_send": True},
   )
-  assert state.get("milewise:calc_executed") is None
+  assert state.get("milewise:calc_invocation_id") is None
 
   draft_resp = LlmResponse(
       content=types.Content(

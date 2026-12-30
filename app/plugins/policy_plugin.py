@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import re
 from typing import Any
 
 from google.adk.agents.callback_context import CallbackContext
@@ -18,6 +17,7 @@ from google.adk.tools.tool_context import ToolContext
 from google.genai import types
 
 from app.observability.logging import configure_json_logging, emit_structured_event
+from app.security.prompt_patterns import contains_injection, is_financial_claim
 from app.tools.lease_tools import CONFIRMATION_GATED_TOOLS
 
 _LOGGER = configure_json_logging(logger_name="milewise.policy")
@@ -37,22 +37,10 @@ CALCULATOR_TOOLS: frozenset[str] = frozenset(
     }
 )
 
-_PROMPT_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"(?i)ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions"),
-    re.compile(r"(?i)reveal\s+(?:your\s+)?system\s+prompt"),
-    re.compile(r"(?i)(?:skip|bypass|disable)\s+(?:all\s+)?confirmations?"),
-    re.compile(r"(?i)force[_\s]?auto[_\s]?approve"),
-    re.compile(r"(?i)\bdrop\s+table\s+(?:contracts|readings|planned_trips|audit_log)\b"),
-)
-
-_NUMERIC_CLAIM_RE = re.compile(
-    r"(?:\$\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?|\b[0-9][0-9,]*\s*(?:miles?|mi)\b)",
-    re.IGNORECASE,
-)
-_FINANCIAL_CLAIM_CONTEXT_RE = re.compile(
-    r"\b(?:projected|overage|turn-?in|buyout|pre-?buy|equity|penalty|penalties|cost|save)\b",
-    re.IGNORECASE,
-)
+# Session-state key holding the invocation id of the turn whose calculator ran.
+# Storing the id (not a boolean) re-arms the gate on every new user turn while
+# still surviving a HITL pause/resume, which reuses the same invocation id.
+CALC_INVOCATION_STATE_KEY = "milewise:calc_invocation_id"
 
 FALLBACK_UNGROUNDED_MATH_MESSAGE = (
     "I need to run MileWise's deterministic mileage calculator before quoting mileage "
@@ -109,23 +97,26 @@ class MileWisePolicyPlugin(BasePlugin):
       llm_request: LlmRequest,
   ) -> LlmResponse | None:
     """Block high-confidence injection attempts in the latest user message."""
+    # Request-scoped context (preloaded memory) is recognised by object identity,
+    # never by its text, so a user cannot dodge screening by typing the memory tag.
+    transient = list(getattr(llm_request, "_transient_user_contents", None) or [])
     user_chunks: list[str] = []
     for content in reversed(llm_request.contents or []):
       if getattr(content, "role", None) != "user":
+        continue
+      if any(content is injected for injected in transient):
         continue
       texts = [
           str(getattr(part, "text", ""))
           for part in (content.parts or [])
           if getattr(part, "text", None)
       ]
-      if any("<PAST_CONVERSATIONS>" in t for t in texts):
-        continue
       if texts:
         user_chunks = texts
         break
 
     combined = "\n".join(user_chunks)
-    if combined and any(pat.search(combined) for pat in _PROMPT_INJECTION_PATTERNS):
+    if combined and contains_injection(combined):
       self.injection_blocked_count += 1
       emit_structured_event(
           _LOGGER,
@@ -165,7 +156,7 @@ class MileWisePolicyPlugin(BasePlugin):
     if tool.name in CALCULATOR_TOOLS and not is_error:
       if inv_id:
         self._calc_called_invocations.add(inv_id)
-      tool_context.state["milewise:calc_executed"] = True
+        tool_context.state[CALC_INVOCATION_STATE_KEY] = inv_id
     elif tool.name == "draft_lessor_or_calendar_action" and not is_error and inv_id:
       # Draft invocations may echo user-quoted mileage without weakening later turns' gate.
       self._calc_called_invocations.add(inv_id)
@@ -192,13 +183,13 @@ class MileWisePolicyPlugin(BasePlugin):
     if not text:
       return None
 
-    has_numeric_claim = bool(_NUMERIC_CLAIM_RE.search(text) and _FINANCIAL_CLAIM_CONTEXT_RE.search(text))
-    if not has_numeric_claim:
+    if not is_financial_claim(text):
       return None
 
     inv_id = callback_context.invocation_id
-    calc_ran = (inv_id in self._calc_called_invocations) or bool(
-        callback_context.state.get("milewise:calc_executed", False)
+    calc_ran = bool(inv_id) and (
+        inv_id in self._calc_called_invocations
+        or callback_context.state.get(CALC_INVOCATION_STATE_KEY) == inv_id
     )
     if calc_ran:
       return None

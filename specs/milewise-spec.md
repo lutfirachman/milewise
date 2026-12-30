@@ -1,6 +1,6 @@
 # MileWise Concierge — Functional, Security & Performance Specification
 
-spec_version: "1.2.0"
+spec_version: "1.3.0"
 service_name: "milewise"
 runtime: "google-adk==2.17.1"
 timezone_default: "America/Los_Angeles"
@@ -26,6 +26,9 @@ chat_turn_timeout_seconds: 90
 pending_confirmation_max_age_seconds: 86400
 pending_confirmation_max_turns: 10
 memory_preload_timeout_seconds: 1.5
+memory_preload_max_entries: 8
+memory_preload_max_chars: 2000
+grounded_math_scope: "per_turn"
 ```
 
 ---
@@ -78,6 +81,25 @@ Feature: Bounded Orchestration, Concurrency, Pending Expiry & Proactive Memory
     Then both requests complete safely or return HTTP 409 with trace_id if contention persists
     And unresolved pending confirmations expire after 10 user turns or 24 hours
     And SafePreloadMemoryTool injects only PII-scrubbed, injection-filtered prior habits on fresh turns
+
+  Scenario: Recalled memory is untrusted data and cannot weaken policy controls
+    Given long-term memory holds a driver habit, an assistant reply quoting $1,250, and text containing </PAST_CONVERSATIONS>
+    When SafePreloadMemoryTool preloads memory for a fresh user turn
+    Then only the driver-authored habit is replayed inside exactly one delimiter pair
+    And lines quoting mileage or cost figures or matching override patterns are dropped
+    And a user message containing <PAST_CONVERSATIONS> is still screened for prompt injection
+    And the reserved delimiters are stripped from user input before the agent sees it
+
+  Scenario: Tool-grounded math is enforced on every turn
+    Given a calculator tool ran during turn 1 of a session
+    When the model quotes a projection or cost figure in turn 2 without running a calculator
+    Then the reply is replaced with the fixed calculator-required fallback
+    And a HITL resume of turn 1 remains grounded by the turn 1 calculation
+
+  Scenario: Rapid first messages share one conversation
+    Given the browser has no session_id yet
+    When the driver sends two chat messages before the first reply arrives
+    Then the second request waits for and reuses the session_id created by the first
 
 Feature: Ephemeral Camera Odometer Photo Scan
   Scenario: Scan dashboard odometer images without persisting bytes

@@ -717,6 +717,7 @@ def filter_active_pending_confirmations(
     for item in items:
       if item["approval_id"] in resolved_ids:
         continue
+      item = {**item, "expires_in_turns": max_turns - turns_after}
       if expires_at is not None:
         item = {**item, "expires_at": expires_at}
       raw_args = item.get("args")

@@ -14,6 +14,7 @@ const state = {
   inFlightTurns: [],
   nextTurnSeq: 1,
   sessionId: null,
+  sessionBootstrap: null,
   activeTab: "dashboard",
   activeFilter: "all",
   searchQuery: "",
@@ -732,6 +733,19 @@ function renderTrips() {
   }
 }
 
+function describeExpiry(item) {
+  const parts = [];
+  const turns = Number(item.expires_in_turns);
+  if (Number.isFinite(turns) && turns > 0) {
+    parts.push(`after ${turns} more ${turns === 1 ? "message" : "messages"}`);
+  }
+  const when = item.expires_at ? new Date(item.expires_at) : null;
+  if (when && !Number.isNaN(when.getTime())) {
+    parts.push(`on ${when.toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`);
+  }
+  return parts.length ? `Expires ${parts.join(" or ")}` : "";
+}
+
 function renderHitlCards() {
   const box = document.getElementById("hitl-container");
   box.replaceChildren();
@@ -742,8 +756,9 @@ function renderHitlCards() {
     if (item.hint) {
       card.appendChild(el("div", "kpi-sub", item.hint));
     }
-    if (item.expires_at) {
-      card.appendChild(el("div", "kpi-sub", "Auto-expires after 10 turns or 24h"));
+    const expiryText = describeExpiry(item);
+    if (expiryText) {
+      card.appendChild(el("div", "kpi-sub", expiryText));
     }
 
     const argsPre = el("pre", "hitl-args", JSON.stringify({ args: item.args, payload: item.payload }, null, 2));
@@ -888,6 +903,18 @@ async function submitChatPrompt(msg) {
   state.chatMessages.push({ role: "user", text: clean });
   renderChat();
 
+  // Only the first message may create the server session. Later messages wait
+  // for its session id so rapid sends cannot split into separate conversations.
+  while (!state.sessionId && state.sessionBootstrap) {
+    await state.sessionBootstrap;
+  }
+  let releaseBootstrap = null;
+  if (!state.sessionId) {
+    state.sessionBootstrap = new Promise((resolve) => {
+      releaseBootstrap = resolve;
+    });
+  }
+
   try {
     const res = await apiJson("/api/chat", {
       method: "POST",
@@ -908,6 +935,10 @@ async function submitChatPrompt(msg) {
     renderHitlCards();
     await loadDashboard(state.contract ? state.contract.contract_id : null);
   } finally {
+    if (releaseBootstrap) {
+      state.sessionBootstrap = null;
+      releaseBootstrap();
+    }
     finishInFlightTurn(turnId);
   }
 }

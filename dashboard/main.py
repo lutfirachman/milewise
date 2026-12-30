@@ -67,6 +67,7 @@ from app.security.auth import (
     verify_session_cookie,
 )
 from app.security.pii_redactor import PiiRedactor
+from app.security.prompt_patterns import strip_memory_tags
 from app.storage.firestore_repo import FirestoreLedgerRepository
 from app.storage.repository import LedgerRepository
 from app.storage.service import LedgerService
@@ -177,6 +178,8 @@ def _guide_sections() -> list[dict[str, Any]]:
           "steps": [
               "Ask the concierge to analyze a road trip or compare Turn-In vs. Pre-Buy vs. Lease Buyout.",
               "Every ledger mutation pauses for an Approve / Reject card before touching Firestore or SQLite.",
+              "Unanswered approval cards expire on their own; each card shows how many messages or how long it has left.",
+              "The concierge can recall habits you mentioned in earlier chats, but always recalculates mileage and costs.",
               "Sensitive identifiers such as VINs or emails are redacted before session or memory persistence.",
           ],
       },
@@ -736,6 +739,14 @@ def create_app(
       body: ChatRequestBody,
       user: _CurrentUser,
   ) -> JSONResponse:
+    # Memory-block delimiters are reserved for server-injected context only.
+    user_message = strip_memory_tags(body.message).strip()
+    if not user_message:
+      raise HTTPException(
+          status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+          detail="Message is empty after removing reserved markup.",
+      )
+
     contracts = await repo.list_contracts(user.user_id)
     effective_cid = body.contract_id
     if not effective_cid and len(contracts) == 1:
@@ -752,14 +763,14 @@ def create_app(
           app_name=adk_app.name, user_id=user.user_id, state=initial_state
       )
 
-    prompt_text = body.message
+    prompt_text = user_message
     if effective_cid:
-      prompt_text = f"[active_contract_id={effective_cid}]\n{body.message}"
+      prompt_text = f"[active_contract_id={effective_cid}]\n{user_message}"
     elif len(contracts) > 1:
       contract_summary = ", ".join(
           f"{c.contract_id} ({c.vehicle_name})" for c in contracts[:10]
       )
-      prompt_text = f"[available_contracts={contract_summary}]\n{body.message}"
+      prompt_text = f"[available_contracts={contract_summary}]\n{user_message}"
 
     trace_id = uuid4().hex[:12]
     async with _get_session_lock(user.user_id, session.id):

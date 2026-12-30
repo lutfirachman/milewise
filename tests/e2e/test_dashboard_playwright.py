@@ -127,12 +127,34 @@ with sync_playwright() as p:
     page.click("#r-submit-btn")
     page.wait_for_selector("#reading-dialog", state="hidden", timeout=5000)
 
+    # 5a. Two rapid first messages must share one server session (no split conversation)
+    chat_posts = []
+    page.on(
+        "request",
+        lambda r: chat_posts.append(json.loads(r.post_data or "{}"))
+        if r.method == "POST" and r.url.endswith("/api/chat")
+        else None,
+    )
+    page.fill("#chat-input", "Quick hello one")
+    page.click("#chat-submit-btn")
+    page.fill("#chat-input", "Quick hello two")
+    page.click("#chat-submit-btn")
+    for _ in range(100):
+      if len(chat_posts) >= 2 and page.locator("#chat-typing").is_hidden():
+        break
+      page.wait_for_timeout(100)
+    assert len(chat_posts) == 2, f"Expected 2 chat posts, got {chat_posts}"
+    assert chat_posts[0]["session_id"] is None, "First message should create the session"
+    assert chat_posts[1]["session_id"], "Second rapid message must reuse the first session id"
+    assert page.locator("#hitl-container .hitl-card").count() == 0
+
     # 5. Quick prompt chip triggers Chat -> HITL confirmation card -> Approve
     assert page.locator("[data-chat-prompt]").count() == 4
     assert page.locator("#chat-typing-list").count() == 1
     page.fill("#chat-input", "Save second lease contract")
     page.click("#chat-submit-btn")
     page.wait_for_selector("#hitl-container .hitl-card button.btn-primary", state="visible", timeout=10000)
+    assert "Expires after 10 more messages" in page.locator("#hitl-container .hitl-card").inner_text()
     page.click("#hitl-container .hitl-card button.btn-primary")
     page.wait_for_timeout(500)
     assert page.locator("#hitl-container .hitl-card").count() == 0, "HITL card should clear after approval"
@@ -172,6 +194,13 @@ class _PlaywrightFakeLlm(BaseLlm):
               role="model",
               parts=[types.Part(text="Approved and saved new contract to ledger.")],
           ),
+          partial=False,
+      )
+      return
+    last_text = " ".join(str(getattr(p, "text", "") or "") for p in parts)
+    if "hello" in last_text.lower():
+      yield LlmResponse(
+          content=types.Content(role="model", parts=[types.Part(text="Hello from MileWise.")]),
           partial=False,
       )
       return

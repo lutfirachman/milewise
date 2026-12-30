@@ -4,6 +4,26 @@ All notable changes to **MileWise** are documented in this file.
 
 ---
 
+## `[0.3.0rc2]` — `2026-12-30`
+
+### Security
+- **Injection Screen Bypass Closed:** `MileWisePolicyPlugin.before_model_callback` no longer skips any user message containing `<PAST_CONVERSATIONS>`. Server-injected memory is now recognised by object identity, and `/api/chat` strips the reserved delimiters from user input (`422` when nothing else remains).
+- **Stricter Memory Sanitizing:** `SafePreloadMemoryTool` now replays driver-authored memories only, strips delimiters from recalled text, and drops lines that match an override pattern or quote a mileage or cost figure. `MileWiseMemoryPlugin` stores driver turns only and never stores override attempts.
+- **Shared Pattern Module:** Policy and memory plugins share one pattern list in `app/security/prompt_patterns.py`, which now also catches common paraphrases (`ignore your earlier instructions`, `disregard the above rules`).
+
+### Changed
+- **Per-Turn Tool-Grounded Math Gate:** The gate now tracks the invocation that ran a calculator (`milewise:calc_invocation_id`) instead of a session-wide flag, so every new turn must run a calculator before quoting mileage or cost figures. A HITL resume of the same turn stays grounded.
+- **Approval Expiry Text From Server Data:** Pending confirmations carry `expires_in_turns` alongside `expires_at`, and the card renders both instead of a fixed string.
+- **Memory Preload Span Covers the Search:** `milewise.memory.preload` now wraps the memory lookup and records `memory.outcome` (`ok`, `empty`, `failed`).
+
+### Fixed
+- **First-Message Session Race:** Rapid messages sent before the first reply now wait for the first session id instead of creating separate conversations (`dashboard/static/app.js`).
+
+### Docs
+- User guide, in-app guide, README, spec (`1.3.0`), and design doc now describe approval expiry, queued turns, and cross-session memory.
+
+---
+
 ## `[0.3.0rc1]` — `2026-12-30`
 
 ### Added

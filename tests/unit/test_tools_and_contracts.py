@@ -324,7 +324,7 @@ async def test_subagent_str_tool_result_and_blank_header_guards(
   assert await obs.after_tool_callback(
       tool=tool, tool_args={}, tool_context=ctx, result=str_result  # type: ignore[arg-type]
   ) is None
-  assert ctx.state.get("milewise:calc_executed") is True
+  assert ctx.state.get("milewise:calc_invocation_id") == "inv-subagent-1"
   assert obs.tool_outcome_count == 1
 
   events = [

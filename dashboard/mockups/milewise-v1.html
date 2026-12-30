@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MileWise — Lease Mileage Concierge (Interactive Mockup)</title>
+  <style>
+    :root {
+      --bg: #f6f8fb;
+      --surface: #ffffff;
+      --surface-alt: #f0f4fa;
+      --border: #d5deea;
+      --text: #132238;
+      --text-muted: #4b5d75;
+      --accent: #1453b8;
+      --accent-hover: #0f3f8f;
+      --ok-bg: #e7f6ed;
+      --ok-fg: #0d5e32;
+      --warn-bg: #fef4dd;
+      --warn-fg: #7a4b00;
+      --danger-bg: #fdeaea;
+      --danger-fg: #8c1d1d;
+      --focus: #0b57d0;
+      --radius: 10px;
+      --shadow: 0 2px 8px rgba(19, 34, 56, 0.06);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: clamp(14px, 0.9vw, 16px);
+      line-height: 1.5;
+    }
+
+    button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
+      outline: 3px solid var(--focus);
+      outline-offset: 2px;
+    }
+
+    .app-shell {
+      width: 100%;
+      max-width: none;
+      padding-inline: clamp(10px, 1.6vw, 36px);
+      padding-block: 16px 40px;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 18px;
+      box-shadow: var(--shadow);
+      margin-bottom: 16px;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-size: clamp(1.1rem, 1.5vw, 1.45rem);
+      font-weight: 700;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+    }
+
+    .badge-ok { background: var(--ok-bg); color: var(--ok-fg); border-color: #9dd8b6; }
+    .badge-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: #efc97a; }
+    .badge-danger { background: var(--danger-bg); color: var(--danger-fg); border-color: #eba6a6; }
+
+    .nav-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      padding: 7px 14px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.88rem;
+      cursor: pointer;
+    }
+
+    .btn:hover { background: var(--surface-alt); }
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-tab-active {
+      background: #e8f0fe;
+      color: var(--accent-hover);
+      border-color: var(--accent);
+    }
+
+    .banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+      background: var(--warn-bg);
+      color: var(--warn-fg);
+      border: 1px solid #efc97a;
+      border-radius: var(--radius);
+      margin-bottom: 16px;
+      font-weight: 500;
+    }
+    .banner[hidden] { display: none; }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .kpi-label {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+
+    .kpi-value {
+      font-size: clamp(1.25rem, 1.8vw, 1.7rem);
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .kpi-sub {
+      font-size: 0.84rem;
+      color: var(--text-muted);
+    }
+
+    .workspace-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+
+    @media (max-width: 1020px) {
+      .workspace-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .stack-col, aside.card, section.card {
+      min-width: 0;
+    }
+
+    .card-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 700;
+    }
+
+    .chart-wrap {
+      width: 100%;
+      overflow-x: auto;
+    }
+
+    .chart-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      max-height: 280px;
+    }
+
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .pill {
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 4px 11px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .pill[aria-pressed="true"] {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
+    }
+
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 10px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th button {
+      background: none;
+      border: none;
+      padding: 0;
+      font: inherit;
+      font-weight: 700;
+      color: var(--text);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .note-toggle {
+      background: none;
+      border: none;
+      padding: 0;
+      color: var(--accent);
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: underline;
+      font-size: 0.84rem;
+    }
+
+    .chat-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 360px;
+      overflow-y: auto;
+      margin-bottom: 12px;
+    }
+
+    .chat-msg {
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      font-size: 0.9rem;
+    }
+
+    .chat-msg-user {
+      background: #eaf1fc;
+      border-color: #b7cef4;
+    }
+
+    .hitl-card {
+      border: 2px solid #d9822b;
+      background: #fffaf0;
+      border-radius: var(--radius);
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+
+    .hitl-args {
+      background: #f3efe6;
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.8rem;
+      overflow-x: auto;
+      margin: 8px 0;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .hitl-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .chat-form {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .chat-form input {
+      flex: 1 1 200px;
+      min-width: 0;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font: inherit;
+    }
+
+    .stack-col {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    dialog {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      max-width: 480px;
+      width: calc(100% - 24px);
+      box-shadow: 0 12px 32px rgba(19, 34, 56, 0.18);
+    }
+
+    dialog::backdrop {
+      background: rgba(19, 34, 56, 0.45);
+    }
+
+    .form-grid {
+      display: grid;
+      gap: 10px;
+      margin-block: 12px;
+    }
+
+    .form-grid label {
+      display: grid;
+      gap: 4px;
+      font-weight: 600;
+      font-size: 0.86rem;
+    }
+
+    .form-grid input {
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font: inherit;
+    }
+
+    .guide-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+      gap: 14px;
+      margin-top: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-group">
+        <h1 class="brand-title">MileWise</h1>
+        <span id="env-version-badge" class="badge">v0.1.0</span>
+        <span class="badge">2026 Civic Touring · 36 mo / 36,000 mi</span>
+      </div>
+      <nav class="nav-actions" aria-label="Primary actions">
+        <span class="badge" id="user-badge">alex.driver@example.com</span>
+        <button type="button" class="btn btn-tab-active" id="tab-btn-dashboard" aria-pressed="true">Dashboard</button>
+        <button type="button" class="btn" id="tab-btn-guide" aria-pressed="false">📖 User Guide</button>
+        <button type="button" class="btn" id="open-pdf-btn">Upload Lease PDF</button>
+        <button type="button" class="btn btn-primary" id="open-log-btn">Log Odometer</button>
+      </nav>
+    </header>
+
+    <div id="stale-banner" class="banner" role="status">
+      <span><strong>Stale Odometer Alert:</strong> Last active check-in is 34 days old. Log a reading or confirm planned trips to refresh pace accuracy.</span>
+      <div>
+        <button type="button" class="btn" id="stale-checkin-btn">Update Now</button>
+        <button type="button" class="btn" id="stale-dismiss-btn">Dismiss</button>
+      </div>
+    </div>
+
+    <main id="panel-dashboard">
+      <section class="kpi-grid" aria-label="Lease summary KPIs">
+        <article class="card">
+          <div class="kpi-label">Miles Driven / Allowance</div>
+          <div class="kpi-value" id="kpi-driven">14,000 / 36,000 mi</div>
+          <div class="kpi-sub">Start odometer: 50 mi · Current: 14,050 mi</div>
+        </article>
+        <article class="card">
+          <div class="kpi-label">Trailing Pace vs. Budget</div>
+          <div class="kpi-value">38.36 mi/day</div>
+          <div class="kpi-sub">Contract daily budget: 32.88 mi/day · 730 days left</div>
+        </article>
+        <article class="card">
+          <div class="kpi-label">Projected End Miles</div>
+          <div class="kpi-value">43,000 mi <span class="badge badge-danger">Over Cap</span></div>
+          <div class="kpi-sub">Baseline 42,000 mi + 1,000 mi planned trips (+7,000 over)</div>
+        </article>
+        <article class="card">
+          <div class="kpi-label">Lease-End Estimate (Best Path)</div>
+          <div class="kpi-value">Buyout +$1,160</div>
+          <div class="kpi-sub">Turn-In $2,145 · Pre-Buy $1,655 · Buyout $26,340 (est.)</div>
+        </article>
+      </section>
+
+      <div class="workspace-grid">
+        <div class="stack-col">
+          <section class="card" aria-labelledby="chart-heading">
+            <div class="card-header">
+              <h2 class="card-title" id="chart-heading">Actual vs. Allowance Burn-Down</h2>
+              <span class="badge badge-warn">+7,000 mi projected overage</span>
+            </div>
+            <div class="chart-wrap">
+              <svg class="chart-svg" viewBox="0 0 720 250" role="img" aria-label="Lease burn-down chart comparing linear 36,000 mile cap against 42,000 mile baseline and 43,000 mile planned total">
+                <rect x="0" y="0" width="720" height="250" fill="#fbfcfe" rx="8" />
+                <line x1="60" y1="210" x2="680" y2="210" stroke="#c3cedd" stroke-width="1.5" />
+                <line x1="60" y1="25" x2="60" y2="210" stroke="#c3cedd" stroke-width="1.5" />
+                <line x1="60" y1="58" x2="680" y2="58" stroke="#d9e2ef" stroke-dasharray="4 4" />
+                <text x="12" y="62" font-size="11" fill="#4b5d75">36k cap</text>
+                <text x="12" y="213" font-size="11" fill="#4b5d75">0 mi</text>
+                <!-- Contract Linear Allowance: 0 -> 36,000 -->
+                <line x1="60" y1="210" x2="680" y2="58" stroke="#0d5e32" stroke-width="2.5" stroke-dasharray="6 4" />
+                <!-- Actual Driven to Day 365: 14,000 -->
+                <polyline points="60,210 160,192 266,151" fill="none" stroke="#1453b8" stroke-width="3" />
+                <!-- Baseline Projection: 14,000 -> 42,000 -->
+                <line x1="266" y1="151" x2="680" y2="33" stroke="#d9822b" stroke-width="2.5" stroke-dasharray="5 3" />
+                <!-- With Planned Trips: 43,000 -->
+                <line x1="266" y1="151" x2="680" y2="28" stroke="#8c1d1d" stroke-width="2.5" />
+                <circle cx="266" cy="151" r="5" fill="#1453b8" />
+                <circle cx="680" cy="58" r="4" fill="#0d5e32" />
+                <circle cx="680" cy="28" r="5" fill="#8c1d1d" />
+                <text x="60" y="232" font-size="11" fill="#4b5d75">Day 0</text>
+                <text x="245" y="232" font-size="11" fill="#4b5d75">Day 365 (14k)</text>
+                <text x="605" y="232" font-size="11" fill="#4b5d75">Day 1095 (43k)</text>
+              </svg>
+            </div>
+          </section>
+
+          <section class="card" aria-labelledby="ledger-heading">
+            <div class="card-header">
+              <h2 class="card-title" id="ledger-heading">Odometer Ledger</h2>
+              <div class="filter-bar" role="group" aria-label="Filter odometer readings">
+                <button type="button" class="pill" data-filter="all" aria-pressed="true">All</button>
+                <button type="button" class="pill" data-filter="active" aria-pressed="false">Active</button>
+                <button type="button" class="pill" data-filter="anomalous" aria-pressed="false">Anomalous</button>
+                <button type="button" class="pill" data-filter="voided" aria-pressed="false">Voided</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th><button type="button" data-sort="date">Date</button></th>
+                    <th><button type="button" data-sort="miles">Odometer</button></th>
+                    <th><button type="button" data-sort="delta">Delta</button></th>
+                    <th><button type="button" data-sort="pace">Pace (mi/day)</button></th>
+                    <th>Status</th>
+                    <th>Notes &amp; Audit</th>
+                  </tr>
+                </thead>
+                <tbody id="ledger-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <aside class="card" aria-labelledby="concierge-heading">
+          <div class="card-header">
+            <h2 class="card-title" id="concierge-heading">Concierge &amp; Approvals</h2>
+            <span class="badge">gemini-3.8-flash + 3.1-pro</span>
+          </div>
+
+          <div id="hitl-container"></div>
+
+          <div class="chat-list" id="chat-list" aria-live="polite">
+            <div class="chat-msg chat-msg-user">
+              <strong>You:</strong> I hit 18,420 today? Wait—maybe check if that looks right, and compare turn-in vs buyout.
+            </div>
+            <div class="chat-msg">
+              <strong>Concierge:</strong> Flagged <code>18,420</code> as a likely digit transposition of <code>14,820</code> and paused confirmation above. On current Day 365 pace (<code>43,000</code> mi projected incl. <code>1,000</code> planned mi), estimated buyout net equity is <code>+$1,160</code> vs. <code>$2,145</code> turn-in penalty.
+            </div>
+          </div>
+
+          <form class="chat-form" id="chat-form">
+            <label for="chat-input" class="kpi-label" style="position:absolute;left:-9999px;">Ask MileWise concierge</label>
+            <input id="chat-input" type="text" placeholder="Ask about a trip, buyout, or odometer log..." />
+            <button type="submit" class="btn btn-primary">Send</button>
+          </form>
+        </aside>
+      </div>
+    </main>
+
+    <section id="panel-guide" class="card" hidden aria-labelledby="guide-heading">
+      <div class="card-header">
+        <h2 class="card-title" id="guide-heading">📖 MileWise User Guide</h2>
+        <span class="badge">Deterministic Math + HITL Safety</span>
+      </div>
+      <p>MileWise keeps lease financial math deterministic in <code>LedgerService</code> while using ADK 2.17.1 specialists for PDF clause parsing and 4-option buyout analysis.</p>
+      <div class="guide-grid">
+        <article class="card">
+          <h3>1. Upload Lease Contract</h3>
+          <p>PDF uploads are capped at <code>5 MB</code> / <code>25 pages</code>, parsed in memory only, discarded immediately, and paused for HITL confirmation before saving.</p>
+        </article>
+        <article class="card">
+          <h3>2. Log &amp; Audit Readings</h3>
+          <p>Backwards reads, <code>&gt;300 mi/day</code> spikes, <code>3x</code> pace outliers, and adjacent digit transpositions trigger confirmation. Past entries remain auditable via Void / Correct.</p>
+        </article>
+        <article class="card">
+          <h3>3. Privacy &amp; Planned Trips</h3>
+          <p>Chat PII is redacted before session persistence and memory enqueue. Conversational habits stay advisory until confirmed as Planned Trips.</p>
+        </article>
+      </div>
+    </section>
+  </div>
+
+  <dialog id="void-dialog" aria-labelledby="void-title">
+    <h2 id="void-title" style="margin-top:0;">Void / Correct Reading</h2>
+    <p id="void-target-label" class="kpi-sub"></p>
+    <form id="void-form" class="form-grid">
+      <label>Reason for voiding
+        <input id="void-reason" type="text" required value="Digit transposition typo" />
+      </label>
+      <label>Replacement odometer (optional)
+        <input id="void-replacement" type="number" min="0" placeholder="14820" />
+      </label>
+      <div class="hitl-actions">
+        <button type="submit" class="btn btn-primary">Submit Correction</button>
+        <button type="button" class="btn" id="void-cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    const readings = [
+      { id: "r1", date: "2026-01-01", miles: 50, delta: 0, pace: 0.0, status: "active", note: "Contract start odometer at vehicle delivery." },
+      { id: "r2", date: "2026-06-30", miles: 6850, delta: 6800, pace: 37.78, status: "active", note: "Mid-year summer check-in after coastal road trip." },
+      { id: "r3", date: "2026-12-31", miles: 14050, delta: 7200, pace: 39.13, status: "active", note: "End of Year 1 checkpoint; winter weekend trips planned." },
+      { id: "r4", date: "2026-07-05", miles: 8650, delta: 1800, pace: 360.0, status: "voided", note: "Voided duplicate service receipt entry; superseded in audit log." },
+      { id: "r5", date: "2027-01-02", miles: 18420, delta: 4370, pace: 2185.0, status: "anomalous", note: "Pending HITL review: flagged for daily_spike + adjacent_digit_transposition." }
+    ];
+
+    const pendingConfirmations = [
+      {
+        id: "hitl-1",
+        tool: "record_odometer_reading",
+        flags: ["daily_spike", "adjacent_digit_transposition"],
+        args: { contract_id: "c_civic_2026", reading_miles: 18420, reading_date: "2027-01-02" }
+      }
+    ];
+
+    let activeFilter = "all";
+    let sortKey = "date";
+    let sortAsc = false;
+    let expandedId = null;
+    let voidTargetId = null;
+
+    function renderHitl() {
+      const box = document.getElementById("hitl-container");
+      box.replaceChildren();
+      for (const item of pendingConfirmations) {
+        const card = document.createElement("div");
+        card.className = "hitl-card";
+        card.dataset.hitlId = item.id;
+
+        const title = document.createElement("strong");
+        title.textContent = "Pending Confirmation: " + item.tool;
+        card.appendChild(title);
+
+        const flags = document.createElement("div");
+        flags.className = "kpi-sub";
+        flags.textContent = "Flags: " + item.flags.join(", ");
+        card.appendChild(flags);
+
+        const pre = document.createElement("pre");
+        pre.className = "hitl-args";
+        pre.textContent = JSON.stringify(item.args, null, 2);
+        card.appendChild(pre);
+
+        const actions = document.createElement("div");
+        actions.className = "hitl-actions";
+
+        const approveBtn = document.createElement("button");
+        approveBtn.type = "button";
+        approveBtn.className = "btn btn-primary";
+        approveBtn.textContent = "Approve";
+        approveBtn.addEventListener("click", () => resolveHitl(item.id, true));
+
+        const rejectBtn = document.createElement("button");
+        rejectBtn.type = "button";
+        rejectBtn.className = "btn";
+        rejectBtn.textContent = "Reject";
+        rejectBtn.addEventListener("click", () => resolveHitl(item.id, false));
+
+        actions.appendChild(approveBtn);
+        actions.appendChild(rejectBtn);
+        card.appendChild(actions);
+        box.appendChild(card);
+      }
+    }
+
+    function resolveHitl(id, approved) {
+      const idx = pendingConfirmations.findIndex((p) => p.id === id);
+      if (idx === -1) return;
+      const item = pendingConfirmations.splice(idx, 1)[0];
+      const msg = document.createElement("div");
+      msg.className = "chat-msg";
+      msg.textContent = approved
+        ? "Approved " + item.tool + " (idempotency_key=" + item.id + ")."
+        : "Rejected " + item.tool + "; ledger unchanged.";
+      document.getElementById("chat-list").appendChild(msg);
+      renderHitl();
+    }
+
+    function renderLedger() {
+      const tbody = document.getElementById("ledger-tbody");
+      tbody.replaceChildren();
+      const rows = readings
+        .filter((r) => activeFilter === "all" || r.status === activeFilter)
+        .slice()
+        .sort((a, b) => {
+          const av = a[sortKey];
+          const bv = b[sortKey];
+          const cmp = typeof av === "number" ? av - bv : String(av).localeCompare(String(bv));
+          return sortAsc ? cmp : -cmp;
+        });
+
+      for (const r of rows) {
+        const tr = document.createElement("tr");
+
+        const tdDate = document.createElement("td");
+        tdDate.textContent = r.date;
+        tr.appendChild(tdDate);
+
+        const tdMiles = document.createElement("td");
+        tdMiles.textContent = r.miles.toLocaleString("en-US") + " mi";
+        tr.appendChild(tdMiles);
+
+        const tdDelta = document.createElement("td");
+        tdDelta.textContent = r.delta ? "+" + r.delta.toLocaleString("en-US") : "—";
+        tr.appendChild(tdDelta);
+
+        const tdPace = document.createElement("td");
+        tdPace.textContent = r.pace ? r.pace.toFixed(2) : "—";
+        tr.appendChild(tdPace);
+
+        const tdStatus = document.createElement("td");
+        const badge = document.createElement("span");
+        badge.className = "badge " + (r.status === "active" ? "badge-ok" : r.status === "anomalous" ? "badge-danger" : "badge-warn");
+        badge.textContent = r.status;
+        tdStatus.appendChild(badge);
+        tr.appendChild(tdStatus);
+
+        const tdNote = document.createElement("td");
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "note-toggle";
+        toggle.textContent = expandedId === r.id ? "Hide note" : "View note";
+        toggle.addEventListener("click", () => {
+          expandedId = expandedId === r.id ? null : r.id;
+          renderLedger();
+        });
+        tdNote.appendChild(toggle);
+
+        if (r.status !== "voided") {
+          const sep = document.createTextNode(" · ");
+          tdNote.appendChild(sep);
+          const voidBtn = document.createElement("button");
+          voidBtn.type = "button";
+          voidBtn.className = "note-toggle";
+          voidBtn.textContent = "Void";
+          voidBtn.addEventListener("click", () => openVoidDialog(r));
+          tdNote.appendChild(voidBtn);
+        }
+
+        if (expandedId === r.id) {
+          const p = document.createElement("div");
+          p.className = "kpi-sub";
+          p.style.marginTop = "4px";
+          p.textContent = r.note;
+          tdNote.appendChild(p);
+        }
+
+        tr.appendChild(tdNote);
+        tbody.appendChild(tr);
+      }
+    }
+
+    function openVoidDialog(reading) {
+      voidTargetId = reading.id;
+      document.getElementById("void-target-label").textContent =
+        "Reading " + reading.date + " (" + reading.miles.toLocaleString("en-US") + " mi)";
+      document.getElementById("void-dialog").showModal();
+    }
+
+    document.getElementById("void-cancel").addEventListener("click", () => {
+      document.getElementById("void-dialog").close();
+    });
+
+    document.getElementById("void-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const target = readings.find((r) => r.id === voidTargetId);
+      if (target) {
+        target.status = "voided";
+        target.note = "Voided: " + document.getElementById("void-reason").value;
+      }
+      document.getElementById("void-dialog").close();
+      renderLedger();
+    });
+
+    document.querySelectorAll(".pill[data-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeFilter = btn.dataset.filter;
+        document.querySelectorAll(".pill[data-filter]").forEach((p) => {
+          p.setAttribute("aria-pressed", String(p === btn));
+        });
+        renderLedger();
+      });
+    });
+
+    document.querySelectorAll("th button[data-sort]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.sort;
+        sortAsc = sortKey === key ? !sortAsc : true;
+        sortKey = key;
+        renderLedger();
+      });
+    });
+
+    document.getElementById("tab-btn-dashboard").addEventListener("click", () => {
+      document.getElementById("panel-dashboard").hidden = false;
+      document.getElementById("panel-guide").hidden = true;
+      document.getElementById("tab-btn-dashboard").classList.add("btn-tab-active");
+      document.getElementById("tab-btn-dashboard").setAttribute("aria-pressed", "true");
+      document.getElementById("tab-btn-guide").classList.remove("btn-tab-active");
+      document.getElementById("tab-btn-guide").setAttribute("aria-pressed", "false");
+    });
+
+    document.getElementById("tab-btn-guide").addEventListener("click", () => {
+      document.getElementById("panel-dashboard").hidden = true;
+      document.getElementById("panel-guide").hidden = false;
+      document.getElementById("tab-btn-guide").classList.add("btn-tab-active");
+      document.getElementById("tab-btn-guide").setAttribute("aria-pressed", "true");
+      document.getElementById("tab-btn-dashboard").classList.remove("btn-tab-active");
+      document.getElementById("tab-btn-dashboard").setAttribute("aria-pressed", "false");
+    });
+
+    document.getElementById("stale-dismiss-btn").addEventListener("click", () => {
+      document.getElementById("stale-banner").hidden = true;
+    });
+
+    document.getElementById("chat-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const input = document.getElementById("chat-input");
+      const text = input.value.trim();
+      if (!text) return;
+      const msg = document.createElement("div");
+      msg.className = "chat-msg chat-msg-user";
+      msg.textContent = "You: " + text;
+      document.getElementById("chat-list").appendChild(msg);
+      input.value = "";
+    });
+
+    renderHitl();
+    renderLedger();
+  </script>
+</body>
+</html>

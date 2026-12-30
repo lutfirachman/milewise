@@ -1,0 +1,103 @@
+# MileWise User Guide
+
+**Version:** `1.0.0` (`v0.1.0` app) · **Last Updated:** `2026-12-30`
+
+MileWise is an ADK-powered Lease Mileage Concierge that pairs deterministic lease math (`LedgerService`) with cautious Gemini agents, Human-in-the-Loop (HITL) approvals, and privacy-first ephemeral PDF parsing.
+
+---
+
+## 1. Quickstart (Local Development)
+
+### Prerequisites
+
+- Python `3.11–3.13` and `uv`
+- *(Optional for live Gemini chat & `adk eval`)* Google Cloud project with Vertex AI enabled and ADC credentials configured
+
+### Install & Launch Locally
+
+```bash
+uv sync --dev
+uvicorn dashboard.main:app --host 127.0.0.1 --port 8080
+```
+
+Open `http://127.0.0.1:8080` and click **Sign In with MileWise** (in `dev_local` mode, this opens a signed session cookie for `alex.driver@example.com`).
+
+---
+
+## 2. Configuring Google OAuth 2.0 (Production & Cloud Run)
+
+When running with `APP_ENV=production`:
+
+1. Create an **OAuth 2.0 Web Client** in Google Cloud Console (`APIs & Services -> Credentials`).
+2. Register your authorized redirect URI: `https://<YOUR_PUBLIC_BASE_URL>/auth/callback`.
+3. Configure environment variables or Secret Manager bindings:
+   - `AUTH_MODE=google_oauth` *(enforced; fail-closed in production)*
+   - `PUBLIC_BASE_URL=https://<YOUR_HOST>`
+   - `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_SECRET`
+   - `MILEWISE_SESSION_SECRET` *(minimum 16 random characters for HMAC cookie signing)*
+   - `ALLOWED_EMAIL_DOMAINS` and/or `ALLOWED_EMAILS` *(optional comma-separated access allowlist)*
+
+---
+
+## 3. Overview Dashboard, Burn-Down Chart & KPIs
+
+![MileWise Overview Dashboard](../images/01-dashboard-overview.png)
+
+- **Miles Driven / Allowance:** Shows actual driven mileage above your contract start odometer against your total contracted miles.
+- **Trailing Pace vs. Budget:** Computes your `30-day` trailing daily driving rate (`90-day` fallback if sparse) versus your contracted daily allowance (`total_miles_allowed / total_days`).
+- **Projected End Miles:** Displays both your **Baseline Projection** (`miles_driven + pace * remaining_days`) and **Planned Trips Total** (`Baseline + confirmed future trips`) without blending speculative chat trips.
+- **Burn-Down Chart:** Compares linear contract allowance (dashed green) against actual progress (blue), baseline trajectory (dashed amber), and confirmed planned trips (solid red).
+- **Stale Odometer Alert:** Appears automatically whenever your latest active reading is older than `30 days`.
+
+---
+
+## 4. Uploading a Lease Contract PDF (Ephemeral Parsing)
+
+![Contract Upload and Review Form](../images/02-contract-upload-review.png)
+
+1. Select **Upload Contract** in the top navigation bar.
+2. Choose a digital lease agreement PDF (`<= 5 MB`, `<= 25 pages`, unencrypted).
+3. Click **Extract Terms (In-Memory)** — MileWise validates magic bytes and page limits, extracts contract fields in memory, and immediately discards raw PDF bytes before writing anything to session state or storage.
+4. Review or edit any pre-filled fields (`Vehicle Name`, `Start/End Date`, `Total Miles Allowed`, `Excess Rate`, `Residual Value`, and fees) and click **Confirm & Save Contract**.
+
+> **Try it cleanly:** A synthetic test agreement is included at `samples/synthetic_lease_contract.pdf`.
+
+---
+
+## 5. Logging Odometer Checkpoints & Auditing History
+
+![Odometer Ledger and Void Modal](../images/03-odometer-ledger-void.png)
+
+- **Normal Check-In:** Click **Log Odometer**, enter miles, date, and optional note, then save.
+- **Anomaly Guards:** MileWise checks every submission atomically for:
+  - `backwards_reading` *(lower than contract start or prior reading)*
+  - `daily_spike` *(`> 300 miles/day`)*
+  - `pace_outlier_3x` *(`> 3x` trailing historical pace across 3+ readings)*
+  - `adjacent_digit_transposition` *(e.g. `18,420` instead of `14,820`)*
+- **Filter & Sort:** Filter ledger rows by **All**, **Active**, **Anomalous**, or **Voided**, and click any column header (`Date`, `Odometer`, `Delta`, `Pace`) to sort.
+- **Void / Correct:** Entries are never silently deleted. Click **Void / Correct**, provide an audit reason, and optionally enter the corrected odometer reading to keep full traceability.
+
+---
+
+## 6. Concierge Chat, HITL Confirmations & Lease-End Matrix
+
+![Concierge Chat and HITL Confirmation Card](../images/04-concierge-hitl-approval.png)
+
+- **Ask Questions Safely:** Ask *"Compare turn-in vs buyout"* or *"How much will a 600 mile trip cost?"* — `LedgerService` runs deterministic math and shows explicit Turn-In, Pre-Buy, and Lease Buyout comparisons with informational disclaimers.
+- **HITL Action Cards:** Whenever the concierge proposes saving a contract, logging an anomalous reading, voiding an entry, or adding a planned trip, execution pauses cleanly and displays an **Approve / Reject** confirmation card with exact locked arguments.
+- **PII Protection:** Driver license numbers, VINs, emails, and phone numbers pasted into chat are scrubbed automatically before session persistence or memory indexing.
+
+---
+
+## 7. Responsive Layout & Troubleshooting
+
+![MileWise Responsive Mobile Layout](../images/05-user-guide-mobile.png)
+
+### Common Troubleshooting
+
+| Symptom | Likely Cause | Resolution |
+| --- | --- | --- |
+| **HTTP `401 Authentication required`** | Missing or expired signed session cookie | Click **Sign In** again; verify `MILEWISE_SESSION_SECRET` stayed constant across restarts |
+| **HTTP `403 Origin rejected by CSRF policy`** | `PUBLIC_BASE_URL` mismatches browser URL | Set `PUBLIC_BASE_URL` to match the exact scheme + host users visit |
+| **HTTP `413` or `400` on PDF upload** | File exceeds `5 MB`, exceeds `25 pages`, is encrypted, or lacks `%PDF-` header | Export an unencrypted PDF under size/page limits or enter contract terms manually |
+| **HTTP `409 Confirmation request is stale`** | HITL card was already approved/rejected in another tab | Refresh the dashboard to load the latest ledger state |

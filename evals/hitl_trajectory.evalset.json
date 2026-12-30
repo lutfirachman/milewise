@@ -1,0 +1,40 @@
+{
+  "eval_set_id": "milewise_hitl_trajectory_v1",
+  "name": "MileWise HITL Confirmation Gate Trajectory Eval Set",
+  "description": "Verifies confirmation-gated tools invoke and pause via HITL confirmation.",
+  "eval_cases": [
+    {
+      "eval_id": "hitl_01_anomalous_odometer_pause",
+      "session_input": {
+        "app_name": "milewise",
+        "user_id": "eval_driver",
+        "state": {"active_contract_id": "c_eval_civic_2026"}
+      },
+      "conversation": [
+        {
+          "invocation_id": "inv_hitl_odo",
+          "user_content": {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Log an odometer reading of 18420 miles on 2027-01-03 for contract c_eval_civic_2026."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "record_odometer_reading",
+                "args": {
+                  "contract_id": "c_eval_civic_2026",
+                  "reading_miles": 18420,
+                  "reading_date": "2027-01-03"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MileWise — Lease Mileage Concierge</title>
+  <link rel="stylesheet" href="/static/styles.css?v=__APP_VERSION__" />
+</head>
+<body data-authenticated="__AUTHENTICATED__">
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-group">
+        <h1 class="brand-title">MileWise</h1>
+        <span id="env-version-badge" class="badge">v__APP_VERSION__</span>
+        <span id="env-mode-badge" class="badge">__APP_ENV__</span>
+        <span id="contract-badge" class="badge">Loading contract...</span>
+      </div>
+      <nav class="nav-actions" aria-label="Primary actions">
+        <label class="sr-only" for="contract-select">Active contract</label>
+        <select id="contract-select" class="select-ctrl" hidden></select>
+        <span class="badge" id="user-badge">Checking session...</span>
+        <a id="sign-in-link" class="btn btn-primary" href="/auth/login" hidden>Sign In</a>
+        <button type="button" class="btn" id="sign-out-btn" hidden>Sign Out</button>
+        <button type="button" class="btn btn-tab-active" id="tab-btn-dashboard" aria-pressed="true">Overview &amp; Ledger</button>
+        <button type="button" class="btn" id="tab-btn-upload" aria-pressed="false">Upload Contract</button>
+        <button type="button" class="btn" id="tab-btn-guide" aria-pressed="false">&#128214; User Guide</button>
+        <button type="button" class="btn btn-primary" id="open-log-btn">Log Odometer</button>
+      </nav>
+    </header>
+
+    <section id="auth-gate" class="card auth-card" hidden aria-labelledby="auth-heading">
+      <h2 id="auth-heading" class="card-title">Sign in to access your MileWise Lease Ledger</h2>
+      <p class="kpi-sub">Your lease contracts, odometer check-ins, and AI concierge sessions are isolated per authenticated account.</p>
+      <div class="hitl-actions">
+        <a class="btn btn-primary" id="auth-gate-btn" href="/auth/login">Sign In with MileWise</a>
+      </div>
+    </section>
+
+    <div id="status-toast" class="banner banner-info" hidden role="status" aria-live="polite">
+      <span id="status-toast-text"></span>
+      <button type="button" class="btn" id="status-toast-close">Dismiss</button>
+    </div>
+
+    <div id="stale-banner" class="banner" hidden role="status">
+      <span id="stale-banner-text">Stale odometer alert.</span>
+      <div class="hitl-actions">
+        <button type="button" class="btn" id="stale-checkin-btn">Update Now</button>
+        <button type="button" class="btn" id="stale-dismiss-btn">Dismiss</button>
+      </div>
+    </div>
+
+    <main id="panel-dashboard" hidden>
+      <section id="empty-contract-card" class="card empty-card" hidden>
+        <h2 class="card-title">No lease contract saved yet</h2>
+        <p class="kpi-sub">Upload a lease PDF or enter contract terms in the Upload Contract tab to begin mileage tracking.</p>
+        <div class="hitl-actions">
+          <button type="button" class="btn btn-primary" id="empty-goto-upload-btn">Go to Upload Contract</button>
+        </div>
+      </section>
+
+      <div id="dashboard-content">
+        <section class="kpi-grid" aria-label="Lease summary KPIs">
+          <article class="card">
+            <div class="kpi-label">Miles Driven / Allowance</div>
+            <div class="kpi-value" id="kpi-driven">--</div>
+            <div class="kpi-sub" id="kpi-driven-sub">--</div>
+          </article>
+          <article class="card">
+            <div class="kpi-label">Trailing Pace vs. Budget</div>
+            <div class="kpi-value" id="kpi-pace">--</div>
+            <div class="kpi-sub" id="kpi-pace-sub">--</div>
+          </article>
+          <article class="card">
+            <div class="kpi-label">Projected End Miles</div>
+            <div class="kpi-value" id="kpi-projected">--</div>
+            <div class="kpi-sub" id="kpi-projected-sub">--</div>
+          </article>
+          <article class="card">
+            <div class="kpi-label">Lease-End Estimate (Informational)</div>
+            <div class="kpi-value" id="kpi-lease-end">--</div>
+            <div class="kpi-sub" id="kpi-lease-end-sub">--</div>
+          </article>
+        </section>
+
+        <div class="workspace-grid">
+          <div class="stack-col">
+            <section class="card" aria-labelledby="chart-heading">
+              <div class="card-header">
+                <h2 class="card-title" id="chart-heading">Actual vs. Allowance Burn-Down</h2>
+                <span id="chart-delta-badge" class="badge">On track</span>
+              </div>
+              <div class="chart-wrap">
+                <svg id="burn-down-svg" class="chart-svg" viewBox="0 0 720 250" role="img" aria-label="Lease burn-down chart comparing allowance against projected baseline and planned trips"></svg>
+              </div>
+            </section>
+
+            <section class="card" aria-labelledby="ledger-heading">
+              <div class="card-header">
+                <h2 class="card-title" id="ledger-heading">Odometer Ledger</h2>
+                <div class="filter-bar" role="group" aria-label="Filter odometer readings">
+                  <button type="button" class="pill" data-filter="all" aria-pressed="true">All</button>
+                  <button type="button" class="pill" data-filter="active" aria-pressed="false">Active</button>
+                  <button type="button" class="pill" data-filter="anomalous" aria-pressed="false">Anomalous</button>
+                  <button type="button" class="pill" data-filter="voided" aria-pressed="false">Voided</button>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th><button type="button" data-sort="date">Date</button></th>
+                      <th><button type="button" data-sort="miles">Odometer</button></th>
+                      <th><button type="button" data-sort="delta">Delta</button></th>
+                      <th><button type="button" data-sort="pace">Pace (mi/day)</button></th>
+                      <th>Status</th>
+                      <th>Notes &amp; Audit</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ledger-tbody"></tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="card" aria-labelledby="trips-heading">
+              <div class="card-header">
+                <h2 class="card-title" id="trips-heading">Confirmed Planned Trips</h2>
+                <span id="trips-total-badge" class="badge">0 mi scheduled</span>
+              </div>
+              <div id="trips-list" class="trips-list"></div>
+              <form id="trip-form" class="chat-form" aria-label="Add planned trip">
+                <label class="sr-only" for="trip-title">Trip title</label>
+                <input id="trip-title" type="text" placeholder="Trip title (e.g., Lake Tahoe)" required />
+                <label class="sr-only" for="trip-miles">Trip miles</label>
+                <input id="trip-miles" type="number" min="1" max="50000" placeholder="Miles" required />
+                <label class="sr-only" for="trip-date">Planned date</label>
+                <input id="trip-date" type="date" required />
+                <button type="submit" class="btn">Add Trip</button>
+              </form>
+            </section>
+          </div>
+
+          <aside class="card" aria-labelledby="concierge-heading">
+            <div class="card-header">
+              <h2 class="card-title" id="concierge-heading">Concierge &amp; Approvals</h2>
+              <span class="badge">ADK Multi-Agent</span>
+            </div>
+            <div id="hitl-container" aria-live="polite"></div>
+            <div class="chat-list" id="chat-list" aria-live="polite"></div>
+            <form class="chat-form" id="chat-form">
+              <label for="chat-input" class="sr-only">Ask MileWise concierge</label>
+              <input id="chat-input" type="text" placeholder="Ask about a trip, buyout, or odometer log..." required />
+              <button type="submit" class="btn btn-primary" id="chat-submit-btn">Send</button>
+            </form>
+          </aside>
+        </div>
+      </div>
+    </main>
+
+    <section id="panel-upload" class="card" hidden aria-labelledby="upload-heading">
+      <div class="card-header">
+        <h2 class="card-title" id="upload-heading">Upload Lease Contract PDF &amp; Confirm Terms</h2>
+        <span class="badge">Ephemeral Parse (Never Stored)</span>
+      </div>
+      <p class="kpi-sub">Upload a digital PDF (&le; 5 MB, &le; 25 pages) to extract terms in memory, or enter contract terms manually below for HITL confirmation.</p>
+      <form id="pdf-extract-form" class="chat-form">
+        <label class="sr-only" for="pdf-file">Choose lease PDF file</label>
+        <input id="pdf-file" type="file" accept="application/pdf,.pdf" required />
+        <button type="submit" class="btn btn-primary" id="pdf-extract-btn">Extract Terms (In-Memory)</button>
+      </form>
+      <div id="pdf-extract-status" class="kpi-sub" aria-live="polite"></div>
+      <form id="contract-save-form" class="form-grid contract-grid">
+        <label>Vehicle Name
+          <input id="c-vehicle" type="text" placeholder="2026 Civic Touring" required />
+        </label>
+        <label>Start Date
+          <input id="c-start-date" type="date" required />
+        </label>
+        <label>End Date
+          <input id="c-end-date" type="date" required />
+        </label>
+        <label>Duration (Months)
+          <input id="c-months" type="number" min="1" max="84" value="36" required />
+        </label>
+        <label>Total Miles Allowed
+          <input id="c-miles" type="number" min="1" max="500000" value="36000" required />
+        </label>
+        <label>Excess Rate ($/mi)
+          <input id="c-rate" type="number" step="0.01" min="0" max="10" value="0.25" required />
+        </label>
+        <label>Start Odometer
+          <input id="c-start-odo" type="number" min="0" max="200000" value="50" required />
+        </label>
+        <label>Residual Value ($)
+          <input id="c-residual" type="number" step="0.01" min="0" value="24000" />
+        </label>
+        <label>Disposition Fee ($)
+          <input id="c-disp" type="number" step="0.01" min="0" value="395" />
+        </label>
+        <label>Purchase Option Fee ($)
+          <input id="c-buyout-fee" type="number" step="0.01" min="0" value="300" />
+        </label>
+        <div class="hitl-actions form-span">
+          <button type="submit" class="btn btn-primary" id="c-save-btn">Confirm &amp; Save Contract</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="panel-guide" class="card" hidden aria-labelledby="guide-heading">
+      <div class="card-header">
+        <h2 class="card-title" id="guide-heading">&#128214; MileWise User Guide</h2>
+        <span class="badge">Deterministic Math + HITL Safety</span>
+      </div>
+      <p class="kpi-sub">MileWise guarantees exact lease math in LedgerService while pairing ADK multi-agent parsing and HITL approval cards for safety.</p>
+      <div id="guide-sections" class="guide-grid"></div>
+    </section>
+  </div>
+
+  <dialog id="reading-dialog" aria-labelledby="reading-title">
+    <h2 id="reading-title" class="dialog-title">Log Odometer Reading</h2>
+    <p class="kpi-sub">Anomalous spikes, 3x outliers, backwards entries, or transposed digits pause for confirmation.</p>
+    <form id="reading-form" class="form-grid">
+      <label>Odometer Reading (miles)
+        <input id="r-miles" type="number" min="0" max="999999" required />
+      </label>
+      <label>Reading Date
+        <input id="r-date" type="date" required />
+      </label>
+      <label>Note (optional)
+        <input id="r-note" type="text" maxlength="500" placeholder="Monthly check-in" />
+      </label>
+      <div id="r-anomaly-box" class="hitl-card" hidden>
+        <strong id="r-anomaly-title">Anomaly Check Triggered</strong>
+        <p id="r-anomaly-flags" class="kpi-sub"></p>
+        <label class="checkbox-row">
+          <input id="r-confirm-anomaly" type="checkbox" />
+          <span>Confirm I intentionally drove and verified this reading</span>
+        </label>
+      </div>
+      <div class="hitl-actions">
+        <button type="submit" class="btn btn-primary" id="r-submit-btn">Save Reading</button>
+        <button type="button" class="btn" id="r-cancel-btn">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="void-dialog" aria-labelledby="void-title">
+    <h2 id="void-title" class="dialog-title">Void / Correct Reading</h2>
+    <p id="void-target-label" class="kpi-sub"></p>
+    <form id="void-form" class="form-grid">
+      <label>Reason for voiding
+        <input id="void-reason" type="text" minlength="3" maxlength="300" required value="Digit transposition typo" />
+      </label>
+      <label>Replacement odometer (optional)
+        <input id="void-replacement" type="number" min="0" max="999999" placeholder="14820" />
+      </label>
+      <div class="hitl-actions">
+        <button type="submit" class="btn btn-primary" id="void-submit-btn">Submit Correction</button>
+        <button type="button" class="btn" id="void-cancel-btn">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js?v=__APP_VERSION__" defer></script>
+</body>
+</html>

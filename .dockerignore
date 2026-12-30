@@ -1,0 +1,15 @@
+.venv/
+.git/
+.pytest_cache/
+.ruff_cache/
+.adk/
+.terraform/
+*.tfstate*
+*.tfvars
+!terraform.tfvars.example
+.env
+data/
+docs/images/
+__pycache__/
+*.pyc
+tests/

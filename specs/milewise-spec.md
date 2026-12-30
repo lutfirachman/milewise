@@ -1,0 +1,72 @@
+# MileWise Concierge — Functional, Security & Performance Specification
+
+spec_version: "1.0.0"
+service_name: "milewise"
+runtime: "google-adk==2.17.1"
+timezone_default: "America/Los_Angeles"
+
+---
+
+## Configuration & Thresholds
+
+```yaml
+pdf_max_bytes: 5242880
+pdf_max_pages: 25
+daily_spike_miles: 300
+pace_outlier_multiplier: 3.0
+pace_outlier_min_readings: 3
+stale_reading_days: 30
+caution_cap_ratio: 0.90
+compaction_interval: 5
+compaction_overlap_size: 1
+```
+
+---
+
+## BDD Scenarios
+
+```gherkin
+Feature: Ephemeral Lease PDF Extraction and HITL Contract Persistence
+  Scenario: Extract clauses without storing raw PDF bytes and require user approval to save
+    Given an authenticated user uploads a valid "%PDF-" file under 5 MB and 25 pages
+    When POST /api/contracts/extract parses the PDF inside a throwaway in-memory runner
+    Then raw PDF bytes are discarded immediately without writing to disk, storage, or session events
+    And missing fields are listed in ExtractedLeaseTerms.missing_fields without guessing
+    And persisting the contract via save_lease_contract requires HITL confirmation via adk_request_confirmation
+
+  Scenario: Reject oversized or malformed PDF uploads before parsing
+    Given a file larger than 5242880 bytes or lacking the "%PDF-" magic header or exceeding 25 pages
+    When validate_pdf_bytes evaluates the upload
+    Then a typed PayloadTooLargeError or InvalidPdfError is raised deterministically
+
+Feature: Odometer Logging, Anomaly Detection, and Immutable Void/Correction Audit
+  Scenario: Flag backwards reads, daily spikes, 3x pace outliers, and adjacent digit transpositions
+    Given a lease contract starting at 50 miles on 2026-01-01 with prior reading 14,050 miles on 2027-01-01
+    When a reading of 18,420 miles is submitted two days later
+    Then detect_anomalies identifies "daily_spike" and "adjacent_digit_transposition"
+    And record_odometer_reading pauses via request_confirmation without persisting until confirmed
+    And non-anomalous readings write atomically inside a single transaction and are reversible via void_or_correct_odometer_reading
+
+Feature: Advisory Habit Memory vs. Confirmed Planned Trips & Lease-End Financial Math
+  Scenario: Worked example math matches deterministic projection and buyout equity formulas
+    Given a 36-month (1095-day) 36,000-mile lease starting at 50 miles, $0.25/mi excess rate, $395 disposition fee, $24,000 residual, $300 purchase fee, 8.5% sales tax, and $27,500 market value
+    And Day 365 active odometer reading is 14,050 miles plus 1,000 confirmed planned trip miles
+    When calculate_mileage_projection and compare_end_of_lease_options run with $0.18/mi pre-buy bundle
+    Then projected_end_miles equals 43,000 miles (42,000 baseline + 1,000 planned)
+    And turn_in_cost_usd equals $2,145.00, prebuy_cost_usd equals $1,655.00, buyout_total_cost_usd equals $26,340.00, and buyout_net_equity_usd equals $1,160.00
+    And unconfirmed conversational memory habits never alter projected_end_miles directly
+
+Feature: Tenant Isolation, PII Redaction, and Fail-Closed Production Auth
+  Scenario: Strict cross-user isolation and PII scrubbing across logs and messages
+    Given user_a owns contract C1 containing a synthetic VIN, SSN, and street address
+    When user_b requests C1 or submits SQL injection payloads
+    Then user_b receives NotFoundError without accessing user_a rows or altering schema
+    And PiiRedactor scrubs VIN, SSN, DL, account numbers, email, phone, and address in linear time (<5 ms on 50 KB)
+    And Settings rejects AUTH_MODE=dev_local or missing session secret when APP_ENV=production
+
+Feature: Domain Latency Budgets
+  Scenario: Deterministic calculation and batch storage meet latency targets
+    Given 500 odometer readings and 50 planned trips
+    When calculate_mileage_projection executes repeatedly
+    Then p95 latency stays under 5 ms
+```

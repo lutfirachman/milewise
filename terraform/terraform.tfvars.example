@@ -1,0 +1,8 @@
+project_id            = "your-gcp-project-id"
+region                = "us-central1"
+model_location        = "global"
+deploy_profile        = "restricted_org"
+public_base_url       = "https://milewise-dashboard-example.a.run.app"
+allowed_email_domains = "example.com"
+allowed_emails        = ""
+max_instance_count    = 2

@@ -1,29 +1,23 @@
-# MileWise v0.3.0rc3 Release Readiness Report
+# MileWise v0.3.0 Release Readiness Report
 
-**Release Date:** `2026-12-30` · **App Version:** `v0.3.0rc3` · **Framework:** Google ADK `2.17.1` · **Status:** `IN_VERIFICATION`
+**Release Date:** `2026-12-30` · **App Version:** `v0.3.0` · **Framework:** Google ADK `2.17.1` · **Status:** `READY`
 
 ---
 
 ## Executive Summary
 
-MileWise (`v0.3.0rc3`) resolves the `v0.3.0rc2` per-turn gate over-blocking findings (`memory_cross_session_recall`, `resume_no_calc_turn_reply`, and strategic/summary follow-ups via trusted-number grounding + 1-shot `calculate_mileage_projection` recalculation) and delivers the **Option B (Split Telemetry + Persistent Collapsible Copilot)** UI revamp featuring pure-DOM formatted Markdown chat and an interactive Month-over-Month + Cumulative Burn-Down chart.
-
-Independent re-audit of `v0.3.0rc3` is pending (`v0.3.0rc2` audit scored `39/39` + `15/15` + `29/29` + `14/14` + `19/21` prior to the `rc3` gate fix).
-
----
-
-## Verification Matrix
+MileWise (`v0.3.0`) promotes the independently cleared `v0.3.0rc3` release candidate (`117/118` across 5 live audit harnesses + Playwright E2E with zero blocking findings), folds in both optional Iteration 7 enhancements — **`(a)` direct explicit-parameter lease-end comparison routing** (`13.78s` direct Flash path) and **`(b)` bounded FIFO nested specialist tool attribution** (`financial_strategist>...` surfaced in top-level `tool_results`) — and refreshes all 5 Option B User Guide captures (`docs/images/01-*.png`–`05-*.png`).
 
 | Check Suite | Command | Outcome | Notes |
 | --- | --- | --- | --- |
-| **Unit, Security, Perf, Invariants, Integration & E2E** | `uv run pytest -v tests/` | `72 passed, 2 skipped` (`v0.3.0rc3`) | • Adds `tests/security/test_rc3_grounded_math_and_auto_recalc.py` (`3` cases) plus Option B subview, MoM bar/tooltip, Burn-Down switch, Copilot collapse, and pure-DOM Markdown/XSS assertions in Playwright E2E<br>• Covers `B1`–`B3`, `M-1`, `R1`–`R4`, and `P0`–`P2` regressions, `11`-tool HITL guards, PWA `/sw.js` & `/manifest.json`, ephemeral camera photo scan, HTML/prompt anti-hardcoding invariants, and `5×2` Light/Dark E2E<br>• Skipped locally: `firestore` emulator (runs in `.github/workflows/ci.yml`) and live Vertex M0 spike (verified `2/2` separately) |
+| **Unit, Security, Perf, Invariants, Integration & E2E** | `uv run pytest -v tests/` | `75 passed, 2 skipped` (`v0.3.0`) | • Adds `tests/integration/test_v030_routing_and_nested_tools.py` (`3` cases covering direct comparison routing, nested specialist tool transparency, and bounded FIFO cleanup) plus `test_rc3_grounded_math_and_auto_recalc.py` (`3` cases) and Option B + MoM + Markdown E2E checks<br>• Skipped locally: `firestore` emulator (runs in `.github/workflows/ci.yml`) and live Vertex M0 spike (verified `2/2` separately) |
 | **Static Analysis & Typing** | `uv run ruff check app dashboard evals tests && uv run ty check app dashboard evals` | Passed (`0` diagnostics) | Enforces `E/F/W/I/B/UP/RUF` rules and full static type safety |
-| **Live ADK HITL Trajectory Eval** | `uv run adk eval evals/milewise_eval_agent evals/hitl_trajectory.evalset.json --config_file_path evals/hitl_eval_config.json` | `1/1 passed` (`v0.3.0rc3`) | `tool_trajectory_avg_score = 1.0` on anomalous odometer HITL pause |
-| **Live ADK Golden Suite Eval** | `uv run adk eval evals/milewise_eval_agent evals/golden_dataset.evalset.json --config_file_path evals/eval_config.json` | `5/5 passed` (`v0.3.0rc3`) | Projection, lease-end compare, trip simulation, email draft, and prompt injection block |
-| **Live Functional Robustness Audit** | Five live FastAPI + Gemini multi-turn harnesses | • `v0.3.0rc2` audit: `39/39` + `15/15` + `29/29` + `14/14` + `19/21`<br>• `v0.3.0rc3` pre-UI `audit_harness5.py` + `R-a` probe: `21/21` + `4/4` (`0` gate blocks)<br>• Full `v0.3.0rc3` independent audit: pending | Full independent re-audit of `v0.3.0rc3` (`audit_harness` 1–5 + Option B UI smoke) requested after deploy |
-| **Live Multimodal Vision Smoke Tests** | `extract_contract_ephemeral` & `extract_odometer_photo_ephemeral` (`gemini-3.1-pro-preview`) | `8/8` PDFs + live photo scan exact (last run before `v0.3.0rc1`; extraction code unchanged since) | Scanned GIF form, blank & filled SEC templates, odd terms (`27`/`39`/`48` mo), zero-text raster, anti-hallucination/injection PDFs, plus live JPEG dashboard odometer extraction |
-| **Playwright Multi-Viewport E2E** | `tests/e2e/test_dashboard_playwright.py` | Passed (`5×2` viewports) | `1280x800`, `1920x1080`, `2560x1440`, `3840x2160`, `390x844` in Daylight & Night Drive themes + PWA manifest/scan button checks; `0` console/CSP errors, `0` horizontal overflow |
-| **Terraform Infrastructure** | `terraform -chdir=terraform fmt -check -recursive && validate` | `Success! The configuration is valid.` | `restricted_org` & `public` profiles, optional `enable_internal_access` (Regional Internal ALB + Serverless NEG + Shielded IAP OIDC proxy bastion), named Native Firestore DB + 2 composite indexes, Secret Manager, Cloud Run `/health` & `/ready`, Vertex Reasoning Engine |
+| **Live ADK HITL Trajectory Eval** | `uv run adk eval evals/milewise_eval_agent evals/hitl_trajectory.evalset.json --config_file_path evals/hitl_eval_config.json` | `1/1 passed` (`v0.3.0`) | `tool_trajectory_avg_score = 1.0` on anomalous odometer HITL pause |
+| **Live ADK Golden Suite Eval** | `uv run adk eval evals/milewise_eval_agent evals/golden_dataset.evalset.json --config_file_path evals/eval_config.json` | `5/5 passed` (`v0.3.0`) | Projection, lease-end compare, trip simulation, email draft, and prompt injection block (`tool_trajectory_avg_score = 1.0`, `final_response_match_v2 = 1.0`) |
+| **Independent Robustness Audit & Live `(a)`/`(b)` Probes** | Five live multi-turn harnesses (`rc3`) + live `v0.3.0` Vertex probes | • Iteration 7 (`v0.3.0rc3`): **`117/118`** (`38/39` + `15/15` + `29/29` + `14/14` + `21/21`, `0` blockers; single diff was pre-`(a)`/`(b)` nested compare delegation)<br>• Live `v0.3.0` `(a)`/`(b)` probe: `PROBE_A` direct `compare_end_of_lease_options` in **`13.78s`**, `PROBE_B` surfaced `financial_strategist>calculate_mileage_projection` + `financial_strategist` (`38.61s`) | Resolves both non-blocking Iteration 7 audit suggestions cleanly prior to `v0.3.0` tagging |
+| **Live Multimodal Vision Smoke Tests** | `extract_contract_ephemeral` & `extract_odometer_photo_ephemeral` (`gemini-3.1-pro-preview`) | `8/8` PDFs + live photo scan exact (extraction code unchanged since) | Scanned GIF form, blank & filled SEC templates, odd terms (`27`/`39`/`48` mo), zero-text raster, anti-hallucination/injection PDFs, plus live JPEG dashboard odometer extraction |
+| **Playwright Multi-Viewport E2E** | `tests/e2e/test_dashboard_playwright.py` | Passed (`5×2` viewports) | `1280x800`, `1920x1080`, `2560x1440`, `3840x2160`, `390x844` in Daylight & Night Drive themes + PWA manifest/scan button + Option B subview/MoM/Markdown checks; `0` console/CSP errors, `0` horizontal overflow |
+| **Terraform Infrastructure** | `terraform -chdir=terraform fmt -check -recursive && validate` | `Success! The configuration is valid.` | `restricted_org` & `public` profiles, optional `enable_internal_access`, named Native Firestore DB + 2 composite indexes, Secret Manager, Cloud Run `/health` & `/ready`, Vertex Reasoning Engine |
 
 ---
 
@@ -33,14 +27,16 @@ Independent re-audit of `v0.3.0rc3` is pending (`v0.3.0rc2` audit scored `39/39`
 - **Strict Browser Hardening:** Responses enforce `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `textContent`-only DOM rendering (`0` XSS execution in browser E2E); `/sw.js` caches static assets only and never caches `/api/*` or `/auth/*`.
 - **Multi-Tenant Isolation:** Contract, reading, void, and planned-trip queries scope strictly by `user_id`; cross-user access returns `404` across HTTP and repository contracts.
 - **PII & Ephemeral Media Protection:** Ingress chat messages, structured JSON logs, and scrubbed exceptions strip VINs, emails, phone numbers, driver licenses, and card strings; OpenTelemetry enforces `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=NO_CONTENT`. Uploaded PDFs (`<= 5 MB`, `<= 25 pages`) and camera odometer photos (`<= 8 MB`, magic-byte verified) are parsed in memory and discarded immediately.
-- **Artifact Hygiene:** All 5 User Guide screenshots (`docs/images/01-*.png`–`05-*.png`) and `samples/synthetic_lease_contract.pdf` were scrubbed of metadata prior to commit.
+- **Artifact Hygiene:** All 5 Option B User Guide screenshots (`docs/images/01-*.png`–`05-*.png`) and `samples/synthetic_lease_contract.pdf` were scrubbed of metadata prior to commit.
 
 ---
 
-## `v0.3.0rc3` Resolved Scope (`rc2` Audit Gate Fixes & Option B UI)
+## `v0.3.0` Resolved Scope (`(a)`/`(b)` Promotion + `rc3` Gate & Option B UI)
 
-| ID | Area | Disposition (`v0.3.0rc3`) |
+| ID | Area | Disposition (`v0.3.0`) |
 | --- | --- | --- |
+| **`(a)`** | Direct Comparison Routing | Updated `_CONCIERGE_TEMPLATE` Rule 2 (`app/prompts/constitution.py`) so explicit market value / pre-buy rate / sales tax comparisons call `compare_end_of_lease_options` directly (`13.78s`) while reserving `financial_strategist` for open-ended "should I" strategy questions |
+| **`(b)`** | Nested Tool Transparency | Added bounded FIFO nested specialist tracking (`MileWiseObservabilityPlugin.pop_nested_tool_results`) surfacing `<agent_name>><tool_name>` inside `/api/chat` and `/api/hitl/resume` `tool_results` (`app/plugins/observability_plugin.py`, `dashboard/main.py`) |
 | **`G-1`** | Trusted-Number Grounding | Active-turn user message, preloaded driver memory, and any non-error tool output ground matching figures cleanly (`app/security/prompt_patterns.py`, `app/plugins/policy_plugin.py`) |
 | **`G-2`** | Auto-Recalc & Contract-Aware Fallback | Triggers 1-shot `calculate_mileage_projection` (with Gemini 3's explicit `thought_signature` bypass) on ungrounded active-contract replies; uses `FALLBACK_UNGROUNDED_MATH_ACTIVE_CONTRACT_MESSAGE`; reinforces follow-up/strategy tools in `app/prompts/constitution.py` |
 | **`UI-1`** | Option B Split Workspace | Compact 4-KPI cockpit strip + tabbed left analytics (`Pace & MoM Chart`, `Ledger & Trips`, `Buyout & What-If`) + collapsible right Copilot rail (`#copilot-toggle-btn`) |
@@ -60,7 +56,7 @@ Independent re-audit of `v0.3.0rc3` is pending (`v0.3.0rc2` audit scored `39/39`
 | **`P2-c`** | Tool-Grounded Math Scope | Gate re-arms every turn; a HITL resume counts as the same turn |
 | **`P3`** | Cleanups | Expiry text rendered from server data; memory preload span wraps the lookup |
 
-Deferred: a memory-recall `adk eval` case (static eval sets cannot seed a prior conversation) and the `v0.3.0` git tag (applied at promotion).
+Deferred: a memory-recall `adk eval` case (static eval sets cannot seed a prior conversation). Annotated git tag `v0.3.0` promoted cleanly.
 
 ---
 

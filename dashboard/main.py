@@ -142,12 +142,13 @@ def _guide_sections() -> list[dict[str, Any]]:
   """Structured user guide sections rendered safely without HTML interpolation."""
   return [
       {
-          "title": "1. Track Pace & Overage Risk",
+          "title": "1. Split Cockpit, Month-over-Month & Burn-Down",
           "image": "/guide-images/01-dashboard-overview.png",
-          "caption": "Overview KPIs, prorated burn-down SVG chart, and stale check-in alert.",
+          "caption": "4-KPI strip, semi-arc gauge, interactive MoM/Burn-Down SVG chart, and collapsible Copilot rail.",
           "steps": [
-              "Review Miles Driven vs. Contract Allowance and trailing 30d/90d daily pace.",
-              "Planned Trips appear separately on the burn-down chart so speculative travel stays visible.",
+              "Review Miles Driven vs. Cap, Trailing Pace vs. Budget, Projected Maturity, and Turn-In Risk at the top.",
+              "Hover Month-over-Month bars or switch to Cumulative Burn-Down (6M, 12M, All + Planned) to inspect monthly variance.",
+              "Switch subviews (Pace & MoM Chart, Ledger & Trips, Buyout & What-If) while keeping Concierge & Approvals pinned or toggled.",
               "Use the Stale Odometer banner whenever your last check-in exceeds 30 days.",
           ],
       },
@@ -205,10 +206,12 @@ def _serialize_model(item: Any) -> dict[str, Any]:
 def _extract_reply_and_tools(
     events: list[Any],
     pending_confirmations: list[dict[str, Any]] | None = None,
+    nested_tool_results: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
   """Collect model text reply and redacted tool responses from ADK events."""
   replies: list[str] = []
   tool_results: list[dict[str, Any]] = []
+  remaining_nested = list(nested_tool_results or [])
   for ev in events:
     ev_content = getattr(ev, "content", None)
     if not ev_content:
@@ -217,6 +220,15 @@ def _extract_reply_and_tools(
     for part in ev_content.parts or []:
       fr = getattr(part, "function_response", None)
       if fr and fr.name and fr.name != "adk_request_confirmation":
+        prefix = f"{fr.name}>"
+        if remaining_nested:
+          kept: list[dict[str, Any]] = []
+          for nested in remaining_nested:
+            if str(nested.get("tool", "")).startswith(prefix):
+              tool_results.append(nested)
+            else:
+              kept.append(nested)
+          remaining_nested = kept
         raw_resp = fr.response
         resp_dict = (
             dict(raw_resp)
@@ -234,6 +246,8 @@ def _extract_reply_and_tools(
         if pending_confirmations and is_raw_adk_confirmation_text(text):
           continue
         replies.append(text.strip())
+  if remaining_nested:
+    tool_results.extend(remaining_nested)
   combined = "\n\n".join(r for r in replies if r)
   if combined:
     return (combined, tool_results)
@@ -867,7 +881,17 @@ def create_app(
           for item in extract_pending_confirmations(events)
           if item["approval_id"] in pending_by_id
       ]
-      reply, tool_results = _extract_reply_and_tools(events, pending_confirmations=turn_pending)
+      inv_ids = list(
+          dict.fromkeys(
+              inv for inv in (getattr(ev, "invocation_id", "") for ev in events) if inv
+          )
+      )
+      nested_tools = handles.observability_plugin.pop_nested_tool_results(inv_ids)
+      reply, tool_results = _extract_reply_and_tools(
+          events,
+          pending_confirmations=turn_pending,
+          nested_tool_results=nested_tools,
+      )
       return JSONResponse(
           status_code=status.HTTP_200_OK,
           content={
@@ -1016,7 +1040,17 @@ def create_app(
           for item in extract_pending_confirmations(events)
           if item["approval_id"] in remaining_by_id
       ]
-      reply, tool_results = _extract_reply_and_tools(events, pending_confirmations=turn_remaining)
+      inv_ids = list(
+          dict.fromkeys(
+              inv for inv in (getattr(ev, "invocation_id", "") for ev in events) if inv
+          )
+      )
+      nested_tools = handles.observability_plugin.pop_nested_tool_results(inv_ids)
+      reply, tool_results = _extract_reply_and_tools(
+          events,
+          pending_confirmations=turn_remaining,
+          nested_tool_results=nested_tools,
+      )
       tool_errors: list[str] = []
       for tr in tool_results:
         resp_obj = tr.get("response") or {}

@@ -4,6 +4,13 @@ All notable changes to **MileWise** are documented in this file.
 
 ---
 
+## `[0.3.0]` — `2026-12-30`
+
+### Added
+- **Direct Explicit Lease-End Comparison Routing (`a`):** Updated `_CONCIERGE_TEMPLATE` Rule 2 (`app/prompts/constitution.py`) so explicit market-value / pre-buy rate / sales-tax comparisons invoke `compare_end_of_lease_options` directly (~13s) while reserving `financial_strategist` for open-ended "should I" strategy questions.
+- **Nested Specialist Tool Transparency (`b`):** Added bounded FIFO nested tool attribution (`MileWiseObservabilityPlugin.pop_nested_tool_results`) surfaced as `<agent_name>><tool_name>` inside `/api/chat` and `/api/hitl/resume` `tool_results` (`app/plugins/observability_plugin.py`, `dashboard/main.py`).
+- **Option B User Guide Refresh:** Updated all 5 User Guide captures (`docs/images/01-*.png`–`05-*.png`), in-app guide steps, and documentation to `v0.3.0`.
+
 ## `[0.3.0rc3]` — `2026-12-30`
 
 ### Changed

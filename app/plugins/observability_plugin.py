@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import OrderedDict
+from collections.abc import Iterable
 from typing import Any
 
 from google.adk.agents.callback_context import CallbackContext
@@ -19,6 +21,8 @@ from app.observability.tracing import get_tracer
 from app.security.pii_redactor import PiiRedactor
 
 _LOGGER = configure_json_logging(logger_name="milewise.observability")
+_MAX_NESTED_TOOL_INVOCATIONS = 256
+_MAX_NESTED_TOOLS_PER_INVOCATION = 50
 
 
 class MileWiseObservabilityPlugin(BasePlugin):
@@ -27,6 +31,7 @@ class MileWiseObservabilityPlugin(BasePlugin):
   def __init__(self, name: str = "milewise_observability") -> None:
     super().__init__(name=name)
     self._tool_start_times: dict[tuple[str, str], float] = {}
+    self._nested_tool_results: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
     self.redacted_ingress_count: int = 0
     self.tool_intent_count: int = 0
     self.tool_outcome_count: int = 0
@@ -136,6 +141,39 @@ class MileWiseObservabilityPlugin(BasePlugin):
     result_keys = sorted(result.keys()) if isinstance(result, dict) else [type(result).__name__]
     self.tool_outcome_count += 1
 
+    parent_inv_id = getattr(
+        getattr(tool_context, "_invocation_context", None),
+        "_parent_invocation_id",
+        None,
+    )
+    if (
+        isinstance(parent_inv_id, str)
+        and parent_inv_id
+        and tool.name != "adk_request_confirmation"
+    ):
+      resp_dict = (
+          dict(result)
+          if isinstance(result, dict)
+          else ({"value": result} if result is not None else {})
+      )
+      agent_name = str(getattr(tool_context, "agent_name", "") or "").strip()
+      qualified_name = f"{agent_name}>{tool.name}" if agent_name else tool.name
+      bucket = self._nested_tool_results.get(parent_inv_id)
+      if bucket is None:
+        bucket = []
+        self._nested_tool_results[parent_inv_id] = bucket
+      else:
+        self._nested_tool_results.move_to_end(parent_inv_id)
+      if len(bucket) < _MAX_NESTED_TOOLS_PER_INVOCATION:
+        bucket.append(
+            {
+                "tool": qualified_name,
+                "response": PiiRedactor.scrub_dict(resp_dict),
+            }
+        )
+      while len(self._nested_tool_results) > _MAX_NESTED_TOOL_INVOCATIONS:
+        self._nested_tool_results.popitem(last=False)
+
     tracer = get_tracer()
     with tracer.start_as_current_span(f"milewise.tool.{tool.name}") as span:
       span.set_attribute("tool.name", tool.name)
@@ -165,3 +203,10 @@ class MileWiseObservabilityPlugin(BasePlugin):
     stale_keys = [k for k in self._tool_start_times if k[0] == inv_id]
     for k in stale_keys:
       self._tool_start_times.pop(k, None)
+
+  def pop_nested_tool_results(self, invocation_ids: Iterable[str]) -> list[dict[str, Any]]:
+    """Return and remove redacted nested specialist tool responses for the given invocations."""
+    collected: list[dict[str, Any]] = []
+    for inv_id in dict.fromkeys(i for i in invocation_ids if i):
+      collected.extend(self._nested_tool_results.pop(inv_id, []))
+    return collected

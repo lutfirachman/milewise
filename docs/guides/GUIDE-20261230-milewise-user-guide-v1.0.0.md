@@ -1,6 +1,6 @@
 # MileWise User Guide
 
-**Version:** `1.3.0` (`v0.3.0rc3` app) · **Last Updated:** `2026-12-30`
+**Version:** `1.4.0` (`v0.3.0` app) · **Last Updated:** `2026-12-30`
 
 MileWise is an ADK-powered Lease Mileage Concierge that pairs deterministic lease math (`LedgerService`) with cautious Gemini agents, Human-in-the-Loop (HITL) approvals, and privacy-first ephemeral PDF parsing.
 

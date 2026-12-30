@@ -66,3 +66,21 @@ variable "firestore_database_name" {
   type        = string
   default     = "milewise"
 }
+
+variable "enable_internal_access" {
+  description = "When true, provisions a VPC, Regional Internal ALB + Serverless NEG, and a zero-external-IP IAP bastion running an OIDC-injecting proxy."
+  type        = bool
+  default     = false
+}
+
+variable "bastion_zone" {
+  description = "Compute Engine zone for the optional IAP bastion proxy VM."
+  type        = string
+  default     = "us-central1-a"
+}
+
+variable "iap_tunnel_members" {
+  description = "IAM members granted roles/iap.tunnelResourceAccessor on the bastion VM (e.g., [\"user:driver@example.com\"])."
+  type        = list(string)
+  default     = []
+}

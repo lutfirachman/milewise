@@ -340,7 +340,7 @@ def create_app(
   @api.get("/ready")
   async def ready() -> JSONResponse:
     try:
-      await repo.list_contracts("__ready_probe__")
+      await repo.list_contracts("ready-probe")
     except Exception as exc:
       emit_structured_event(
           _LOGGER,

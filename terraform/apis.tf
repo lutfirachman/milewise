@@ -1,5 +1,5 @@
 locals {
-  required_apis = toset([
+  base_apis = toset([
     "run.googleapis.com",
     "firestore.googleapis.com",
     "aiplatform.googleapis.com",
@@ -9,6 +9,16 @@ locals {
     "artifactregistry.googleapis.com",
     "iam.googleapis.com",
   ])
+
+  internal_access_apis = toset([
+    "compute.googleapis.com",
+    "iap.googleapis.com",
+  ])
+
+  required_apis = setunion(
+    local.base_apis,
+    var.enable_internal_access ? local.internal_access_apis : toset([]),
+  )
 }
 
 resource "google_project_service" "enabled" {

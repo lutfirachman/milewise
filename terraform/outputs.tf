@@ -27,3 +27,25 @@ output "deploy_profile" {
   description = "Active network/IAM profile applied to Cloud Run."
   value       = var.deploy_profile
 }
+
+output "internal_alb_ip" {
+  description = "Internal Application Load Balancer VIP when enable_internal_access is true."
+  value       = var.enable_internal_access ? google_compute_address.internal_alb[0].address : null
+}
+
+output "bastion_instance_name" {
+  description = "IAP bastion instance name when enable_internal_access is true."
+  value       = var.enable_internal_access ? google_compute_instance.bastion[0].name : null
+}
+
+output "bastion_zone" {
+  description = "Compute Engine zone hosting the IAP bastion when enable_internal_access is true."
+  value       = var.enable_internal_access ? google_compute_instance.bastion[0].zone : null
+}
+
+output "iap_tunnel_command" {
+  description = "Command to tunnel localhost:8080 to the IAP bastion OIDC proxy when enable_internal_access is true."
+  value = var.enable_internal_access ? (
+    "gcloud compute start-iap-tunnel ${google_compute_instance.bastion[0].name} 8080 --local-host-port=localhost:8080 --zone=${google_compute_instance.bastion[0].zone} --project=${var.project_id}"
+  ) : null
+}

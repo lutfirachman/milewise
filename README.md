@@ -63,15 +63,20 @@ uv run pytest -v tests/
 
 ## Cloud Deployment (`terraform/`)
 
-MileWise supports two Terraform profiles via `var.deploy_profile`:
+MileWise supports two Terraform profiles via `var.deploy_profile`, plus optional zero-public-IP IAP bastion ingress for restricted orgs:
 
-1. **`restricted_org` *(Default)*:** Cloud Run `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER` with no public `allUsers` invoker binding. Pair with a Load Balancer/IAP or test real OAuth locally against live GCP Firestore and Agent Engine.
+1. **`restricted_org` *(Default)*:** Cloud Run `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER` with no public `allUsers` invoker binding.
+   - **With `enable_internal_access = false` *(Default)*:** Provisions Cloud Run, Firestore, Vertex Reasoning Engine, and Secret Manager cleanly; test real OAuth locally at `PUBLIC_BASE_URL=http://localhost:8080` against live GCP backends.
+   - **With `enable_internal_access = true` *(Internal ALB + IAP Bastion)*:** Provisions a dedicated VPC (`10.20.0.0/24` + `10.20.1.0/24` proxy-only subnet), Regional `INTERNAL_MANAGED` Application Load Balancer + Serverless NEG, and a zero-external-IP Shielded VM (`milewise-bastion`) running a stdlib Python 3 OIDC-injecting reverse proxy on port `8080` (`roles/iap.tunnelResourceAccessor` for `var.iap_tunnel_members`). Open the UI at `http://localhost:8080` through `gcloud compute start-iap-tunnel`.
 2. **`public`:** Cloud Run `INGRESS_TRAFFIC_ALL` with app-layer Google OAuth + email/domain allowlist enforcement (`ALLOWED_EMAIL_DOMAINS`, `ALLOWED_EMAILS`).
 
 ```bash
 cp terraform/terraform.tfvars.example terraform/terraform.tfvars
 terraform -chdir=terraform init
 terraform -chdir=terraform apply
+
+# When enable_internal_access = true, open a local IAP tunnel to the hosted Cloud Run UI:
+$(terraform -chdir=terraform output -raw iap_tunnel_command)
 ```
 
 After `terraform apply`, populate your OAuth client credentials out-of-band into Secret Manager:

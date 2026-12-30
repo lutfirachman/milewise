@@ -29,13 +29,23 @@ Open `http://127.0.0.1:8080` and click **Sign In with MileWise** (in `dev_local`
 When running with `APP_ENV=production`:
 
 1. Create an **OAuth 2.0 Web Client** in Google Cloud Console (`APIs & Services -> Credentials`).
-2. Register your authorized redirect URI: `https://<YOUR_PUBLIC_BASE_URL>/auth/callback`.
+2. Register your authorized redirect URI:
+   - **Direct / Public HTTPS:** `https://<YOUR_PUBLIC_BASE_URL>/auth/callback`
+   - **Restricted Org (`enable_internal_access = true` via IAP Bastion):** `http://localhost:8080/auth/callback` *(matching `PUBLIC_BASE_URL=http://localhost:8080`)*
 3. Configure environment variables or Secret Manager bindings:
    - `AUTH_MODE=google_oauth` *(enforced; fail-closed in production)*
-   - `PUBLIC_BASE_URL=https://<YOUR_HOST>`
+   - `PUBLIC_BASE_URL` *(exact browser origin, e.g. `https://<YOUR_HOST>` or `http://localhost:8080` over IAP tunnel)*
    - `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_SECRET`
    - `MILEWISE_SESSION_SECRET` *(minimum 16 random characters for HMAC cookie signing)*
    - `ALLOWED_EMAIL_DOMAINS` and/or `ALLOWED_EMAILS` *(optional comma-separated access allowlist)*
+4. If accessing Cloud Run inside a `restricted_org` VPC (`enable_internal_access = true`), open your workstation IAP tunnel and browse to `http://localhost:8080`:
+
+```bash
+gcloud compute start-iap-tunnel milewise-bastion 8080 \
+  --local-host-port=localhost:8080 \
+  --zone=us-central1-a \
+  --project=your-gcp-project-id
+```
 
 ---
 

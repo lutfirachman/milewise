@@ -322,7 +322,7 @@
           <legend>Vehicle &amp; Mileage Schedule</legend>
           <div class="form-grid contract-grid">
             <label>Vehicle Name
-              <input id="c-vehicle" type="text" placeholder="2026 Civic Touring" required />
+              <input id="c-vehicle" type="text" placeholder="Year Make Model" required />
             </label>
             <label>Start Date
               <input id="c-start-date" type="date" required />
@@ -331,13 +331,13 @@
               <input id="c-end-date" type="date" required />
             </label>
             <label>Duration (Months)
-              <input id="c-months" type="number" min="1" max="84" value="36" required />
+              <input id="c-months" type="number" min="1" max="84" placeholder="e.g. 36" required />
             </label>
             <label>Total Miles Allowed
-              <input id="c-miles" type="number" min="1" max="500000" value="36000" required />
+              <input id="c-miles" type="number" min="1" max="500000" placeholder="e.g. 36000" required />
             </label>
             <label>Start Odometer
-              <input id="c-start-odo" type="number" min="0" max="200000" value="50" required />
+              <input id="c-start-odo" type="number" min="0" max="200000" placeholder="e.g. 0" required />
             </label>
           </div>
         </fieldset>
@@ -346,16 +346,16 @@
           <legend>Excess Rate &amp; End-of-Term Fees</legend>
           <div class="form-grid contract-grid">
             <label>Excess Rate ($/mi)
-              <input id="c-rate" type="number" step="0.01" min="0" max="10" value="0.25" required />
+              <input id="c-rate" type="number" step="0.01" min="0" max="10" placeholder="e.g. 0.25" required />
             </label>
             <label>Residual Value ($)
-              <input id="c-residual" type="number" step="0.01" min="0" value="24000" />
+              <input id="c-residual" type="number" step="0.01" min="0" placeholder="Optional" />
             </label>
             <label>Disposition / Turn-In Fee ($)
-              <input id="c-disp" type="number" step="0.01" min="0" value="395" />
+              <input id="c-disp" type="number" step="0.01" min="0" placeholder="Optional" />
             </label>
             <label>Purchase Option Fee ($)
-              <input id="c-buyout-fee" type="number" step="0.01" min="0" value="300" />
+              <input id="c-buyout-fee" type="number" step="0.01" min="0" placeholder="Optional" />
             </label>
           </div>
         </fieldset>

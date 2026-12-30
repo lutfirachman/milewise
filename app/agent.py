@@ -188,11 +188,11 @@ def build_memory_service(settings: Settings) -> BaseMemoryService:
 
 
 def _parse_flexible_date(raw_value: str | None) -> date | None:
-  """Parse ISO (YYYY-MM-DD) or US slash (MM/DD/YYYY) dates cleanly."""
+  """Parse ISO, slash, or written English dates cleanly."""
   if not raw_value:
     return None
-  cleaned = raw_value.strip()
-  for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y"):
+  cleaned = re.sub(r"\s+", " ", raw_value.strip())
+  for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y", "%Y/%m/%d", "%B %d, %Y", "%b %d, %Y"):
     try:
       return datetime.strptime(cleaned, fmt).date()
     except ValueError:
@@ -232,6 +232,8 @@ def normalize_multimodal_extraction(
       if raw.duration_months is not None and 1 <= raw.duration_months <= 84
       else fallback.duration_months
   )
+  if duration_months is None and start_date is not None and end_date is not None and end_date > start_date:
+    duration_months = max(1, min(84, round((end_date - start_date).days / 30.4375)))
 
   raw_total = (
       raw.total_miles_allowed
@@ -248,10 +250,15 @@ def normalize_multimodal_extraction(
       if raw.additional_annual_miles_purchased is not None and raw.additional_annual_miles_purchased > 0
       else 0
   )
+  base_prorated = round(annual * duration_months / 12) if (annual and duration_months) else None
   if (
       annual is not None
       and duration_months is not None
-      and (raw_total is None or (duration_months != 12 and raw_total == annual))
+      and (
+          raw_total is None
+          or (duration_months != 12 and raw_total == annual)
+          or (extra_annual > 0 and raw_total == base_prorated)
+      )
   ):
     total_miles_allowed: int | None = round((annual + extra_annual) * duration_months / 12)
   elif raw_total is not None:

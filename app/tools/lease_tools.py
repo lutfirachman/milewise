@@ -139,6 +139,8 @@ def build_lease_tools(
     safe_text = PiiRedactor.scrub_text("\n".join(clean_lines))
 
     vehicle_name = _extract_group(r"(?:Vehicle|Model)\s*:\s*(.+)", safe_text)
+    if vehicle_name and re.search(r"\bYear\b.*\bMake\b.*\bModel\b", vehicle_name, re.IGNORECASE):
+      vehicle_name = None
     start_date = _parse_date(_extract_group(r"Start\s*Date\s*:\s*(\d{4}-\d{2}-\d{2})", safe_text))
     end_date = _parse_date(_extract_group(r"End\s*Date\s*:\s*(\d{4}-\d{2}-\d{2})", safe_text))
     duration_months = _parse_int(_extract_group(r"Term\s*:\s*(\d+)\s*months?", safe_text))

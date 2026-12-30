@@ -112,11 +112,12 @@ class MileWisePolicyPlugin(BasePlugin):
       tool: BaseTool,
       tool_args: dict[str, Any],
       tool_context: ToolContext,
-      result: dict[str, Any],
+      result: Any,
   ) -> dict[str, Any] | None:
     """Record deterministic calculator tool execution in invocation and session state."""
     del tool_args
-    if tool.name in CALCULATOR_TOOLS and result.get("status") != "error":
+    is_error = isinstance(result, dict) and result.get("status") == "error"
+    if tool.name in CALCULATOR_TOOLS and not is_error:
       inv_id = getattr(tool_context, "invocation_id", "")
       if inv_id:
         self._calc_called_invocations.add(inv_id)

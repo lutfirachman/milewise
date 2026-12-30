@@ -192,10 +192,16 @@ def _extract_reply_and_tools(events: list[Any]) -> tuple[str, list[dict[str, Any
     for part in ev_content.parts or []:
       fr = getattr(part, "function_response", None)
       if fr and fr.name and fr.name != "adk_request_confirmation":
+        raw_resp = fr.response
+        resp_dict = (
+            dict(raw_resp)
+            if isinstance(raw_resp, dict)
+            else ({"value": raw_resp} if raw_resp is not None else {})
+        )
         tool_results.append(
             {
                 "tool": fr.name,
-                "response": PiiRedactor.scrub_dict(dict(fr.response or {})),
+                "response": PiiRedactor.scrub_dict(resp_dict),
             }
         )
       text = getattr(part, "text", None)

@@ -1272,8 +1272,10 @@ function wireEvents() {
         if (!node) continue;
         node.classList.remove("input-extracted");
         if (val !== undefined && val !== null && val !== "") {
-          node.value = val;
+          node.value = String(val);
           node.classList.add("input-extracted");
+        } else {
+          node.value = "";
         }
       }
       updateContractPreview();

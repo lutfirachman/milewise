@@ -122,7 +122,7 @@ class MileWiseObservabilityPlugin(BasePlugin):
       tool: BaseTool,
       tool_args: dict[str, Any],
       tool_context: ToolContext,
-      result: dict[str, Any],
+      result: Any,
   ) -> dict[str, Any] | None:
     """Record tool outcome JSON log and OpenTelemetry child span (without message content)."""
     del tool_args
@@ -132,7 +132,8 @@ class MileWiseObservabilityPlugin(BasePlugin):
     )
     t0 = self._tool_start_times.pop(call_key, None)
     duration_ms = round((time.perf_counter() - t0) * 1000.0, 2) if t0 is not None else 0.0
-    status = str(result.get("status", "ok"))
+    status = str(result.get("status", "ok")) if isinstance(result, dict) else "ok"
+    result_keys = sorted(result.keys()) if isinstance(result, dict) else [type(result).__name__]
     self.tool_outcome_count += 1
 
     tracer = get_tracer()
@@ -153,7 +154,7 @@ class MileWiseObservabilityPlugin(BasePlugin):
               "tool_name": tool.name,
               "status": status,
               "duration_ms": duration_ms,
-              "result_keys": sorted(result.keys()),
+              "result_keys": result_keys,
           },
       )
     return None

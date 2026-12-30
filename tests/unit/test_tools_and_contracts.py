@@ -6,6 +6,7 @@ import io
 import json
 from collections.abc import AsyncGenerator
 from datetime import date
+from types import SimpleNamespace
 
 from google.adk.models.base_llm import BaseLlm
 from google.adk.models.llm_request import LlmRequest
@@ -21,10 +22,13 @@ from app.agent import (
 )
 from app.config import Settings
 from app.models.schemas import ExtractedLeaseTerms, SavedContractResult
+from app.plugins.observability_plugin import MileWiseObservabilityPlugin
+from app.plugins.policy_plugin import MileWisePolicyPlugin
 from app.security.context_resolver import resolve_context
 from app.security.pdf_validator import validate_pdf_bytes
 from app.storage.service import LedgerService
 from app.tools.lease_tools import ALL_TOOL_NAMES, CONFIRMATION_GATED_TOOLS, build_lease_tools
+from dashboard.main import _extract_reply_and_tools
 
 
 async def test_all_nine_tools_bound_and_pdf_extracts_cleanly(
@@ -210,6 +214,29 @@ async def test_multimodal_pdf_normalization_and_fallback(
   assert norm_36m.excess_mile_rate_usd == 0.25
   assert norm_36m.missing_fields == []
 
+  # Odd 39-month term with written-out dates, derived duration_months, extra miles, & $0 fee
+  norm_39m = normalize_multimodal_extraction(
+      MultimodalPdfExtraction(
+          vehicle_name="2028 Rivian R1S Tri-Max",
+          start_date="March 15, 2026",
+          end_date="June 15, 2029",
+          duration_months=None,
+          annual_miles_allowed=10000,
+          additional_annual_miles_purchased=2000,
+          total_miles_allowed=32500,
+          excess_mile_rate_usd=0.30,
+          disposition_fee_usd=0.0,
+      ),
+      ExtractedLeaseTerms(),
+      "odd_term.pdf",
+  )
+  assert norm_39m.start_date == date(2026, 3, 15)
+  assert norm_39m.end_date == date(2029, 6, 15)
+  assert norm_39m.duration_months == 39
+  assert norm_39m.total_miles_allowed == 39000
+  assert norm_39m.disposition_fee_usd == 0.0
+  assert norm_39m.missing_fields == []
+
   # 2. Ephemeral multimodal fallback triggers when regex fails on visual/overlay PDF
   overlay_pdf = _make_single_page_pdf("California Lease Agreement 7500 miles per year")
   fake_llm = _FakePdfLlm(
@@ -272,3 +299,59 @@ async def test_multimodal_pdf_injection_short_circuit_and_error_recovery(
   assert fake_llm.calls == 1
   assert partial.injection_blocked is False
   assert "vehicle_name" in partial.missing_fields
+
+
+async def test_subagent_str_tool_result_and_blank_header_guards(
+    ledger_service: LedgerService,
+) -> None:
+  """Plugins & reply extractor handle str sub-agent results; blank headers yield None."""
+  policy = MileWisePolicyPlugin()
+  obs = MileWiseObservabilityPlugin()
+  tool = SimpleNamespace(name="financial_strategist")
+  ctx = SimpleNamespace(
+      invocation_id="inv-subagent-1",
+      function_call_id="fc-subagent-1",
+      user_id="user-1",
+      session=SimpleNamespace(id="sess-1"),
+      state={},
+  )
+
+  await obs.before_tool_callback(tool=tool, tool_args={"request": "compare"}, tool_context=ctx)  # type: ignore[arg-type]
+  str_result = "Informational comparison for driver@example.com complete."
+  assert await policy.after_tool_callback(
+      tool=tool, tool_args={}, tool_context=ctx, result=str_result  # type: ignore[arg-type]
+  ) is None
+  assert await obs.after_tool_callback(
+      tool=tool, tool_args={}, tool_context=ctx, result=str_result  # type: ignore[arg-type]
+  ) is None
+  assert ctx.state.get("milewise:calc_executed") is True
+  assert obs.tool_outcome_count == 1
+
+  events = [
+      SimpleNamespace(
+          partial=False,
+          content=SimpleNamespace(
+              role="model",
+              parts=[
+                  SimpleNamespace(
+                      function_response=SimpleNamespace(
+                          name="financial_strategist",
+                          response=str_result,
+                      ),
+                      text="See estimate above.",
+                  )
+              ],
+          ),
+      )
+  ]
+  reply, tools = _extract_reply_and_tools(events)
+  assert "See estimate above." in reply
+  assert len(tools) == 1
+  assert "driver@example.com" not in str(tools[0]["response"]["value"])
+
+  bundle = build_lease_tools(ledger_service, default_user_id="user-1")
+  blank_res = bundle.raw_functions["extract_lease_contract_terms"](
+      "Vehicle: Year          Make          Body          Model",
+      "blank_template.pdf",
+  )
+  assert blank_res["vehicle_name"] is None

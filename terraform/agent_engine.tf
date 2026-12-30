@@ -19,5 +19,9 @@ resource "google_vertex_ai_reasoning_engine" "milewise" {
     agent_framework = "google-adk"
   }
 
+  lifecycle {
+    ignore_changes = [context_spec]
+  }
+
   depends_on = [google_project_service.enabled]
 }

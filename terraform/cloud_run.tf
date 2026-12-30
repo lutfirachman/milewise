@@ -19,14 +19,23 @@ resource "google_cloud_run_v2_service" "dashboard" {
         container_port = 8080
       }
 
+      resources {
+        limits = {
+          cpu    = "1"
+          memory = "1Gi"
+        }
+        startup_cpu_boost = true
+      }
+
       startup_probe {
         http_get {
           path = "/health"
           port = 8080
         }
-        initial_delay_seconds = 5
+        initial_delay_seconds = 10
         period_seconds        = 10
-        failure_threshold     = 3
+        timeout_seconds       = 5
+        failure_threshold     = 6
       }
 
       liveness_probe {
@@ -35,6 +44,7 @@ resource "google_cloud_run_v2_service" "dashboard" {
           port = 8080
         }
         period_seconds    = 30
+        timeout_seconds   = 5
         failure_threshold = 3
       }
 

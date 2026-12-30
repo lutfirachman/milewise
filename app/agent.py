@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from google.adk.agents import LlmAgent
 from google.adk.apps import App, ResumabilityConfig
@@ -27,19 +27,23 @@ from google.adk.sessions import (
     InMemorySessionService,
     VertexAiSessionService,
 )
+from google.adk.tools import AgentTool
 from google.genai import types
 from pydantic import BaseModel, Field, ValidationError
 
 from app.config import Settings
-from app.models.schemas import ExtractedLeaseTerms
+from app.models.schemas import ExtractedLeaseTerms, ExtractedOdometerPhoto
 from app.observability.logging import configure_json_logging, emit_structured_event
 from app.observability.tracing import enforce_no_content_capture_env
 from app.plugins import MileWiseMemoryPlugin, MileWiseObservabilityPlugin, MileWisePolicyPlugin
 from app.prompts import (
-    build_concierge_instruction,
     build_extractor_instruction,
-    build_strategist_instruction,
+    build_photo_extractor_instruction,
+    make_concierge_instruction_provider,
+    make_extractor_instruction_provider,
+    make_strategist_instruction_provider,
 )
+from app.security.image_validator import validate_image_bytes
 from app.security.pdf_validator import validate_pdf_bytes
 from app.security.pii_redactor import PiiRedactor
 from app.storage.service import LedgerService
@@ -66,6 +70,16 @@ class MultimodalPdfExtraction(BaseModel):
   residual_value_usd: float | None = None
   disposition_fee_usd: float | None = None
   purchase_option_fee_usd: float | None = None
+  notes: str = Field(default="")
+
+
+class OdometerPhotoExtraction(BaseModel):
+  """Structured schema emitted by ephemeral odometer dashboard photo vision runner."""
+
+  reading_miles: int | None = None
+  raw_value: int | None = None
+  unit: Literal["miles", "km", "unknown"] = "unknown"
+  confidence: Literal["high", "medium", "low"] = "low"
   notes: str = Field(default="")
 
 
@@ -107,8 +121,10 @@ def build_milewise_app(
       name="contract_extractor",
       description="Read-only lease clause parser for uploaded PDFs or pasted lease agreements.",
       model=pro_model,
-      mode="single_turn",
-      instruction=build_extractor_instruction(settings.default_timezone),
+      mode="task",
+      disallow_transfer_to_parent=True,
+      disallow_transfer_to_peers=True,
+      instruction=make_extractor_instruction_provider(settings.default_timezone),
       tools=[extract_tool],
   )
 
@@ -116,18 +132,23 @@ def build_milewise_app(
       name="financial_strategist",
       description="Read-only lease financial strategist for turn-in, pre-buy, buyout, and trip trade-offs.",
       model=pro_model,
-      mode="single_turn",
-      instruction=build_strategist_instruction(settings.default_timezone),
+      mode="task",
+      disallow_transfer_to_parent=True,
+      disallow_transfer_to_peers=True,
+      instruction=make_strategist_instruction_provider(settings.default_timezone),
       tools=list(toolset.read_only_tools),
   )
+
+  extractor_tool = AgentTool(agent=contract_extractor, include_plugins=True)
+  strategist_tool = AgentTool(agent=financial_strategist, include_plugins=True)
 
   root_agent = LlmAgent(
       name="milewise_concierge",
       model=flash_model,
       include_contents="default",
-      instruction=build_concierge_instruction(settings.default_timezone),
-      tools=list(toolset.adk_tools),
-      sub_agents=[contract_extractor, financial_strategist],
+      instruction=make_concierge_instruction_provider(settings.default_timezone),
+      tools=[*toolset.adk_tools, extractor_tool, strategist_tool],
+      sub_agents=[],
   )
 
   policy_plugin = MileWisePolicyPlugin()
@@ -414,6 +435,100 @@ async def run_ephemeral_pdf_runner(
       if getattr(part, "text", None):
         outputs.append(part.text)
   return "\n".join(outputs)
+
+
+def normalize_odometer_photo_extraction(raw: OdometerPhotoExtraction) -> ExtractedOdometerPhoto:
+  """Normalize ephemeral odometer photo output, converting km to miles when labeled."""
+  warning = ""
+  converted = False
+  miles = raw.reading_miles
+  raw_val = raw.raw_value if raw.raw_value is not None else raw.reading_miles
+
+  if raw.unit == "km" and raw_val is not None:
+    miles = round(raw_val * 0.621371)
+    converted = True
+    warning = f"Detected kilometers ({raw_val:,} km); converted to {miles:,} mi. Verify unit before saving."
+  elif raw.confidence == "low" or miles is None:
+    warning = "Low-confidence reading from photo; verify dashboard mileage manually before saving."
+  elif raw.unit == "unknown":
+    warning = "Odometer unit (miles vs. km) unclear in photo; verify displayed unit before saving."
+
+  if miles is not None and not (0 <= miles <= 999_999):
+    miles = None
+    warning = "Extracted mileage outside valid range (0-999,999); verify manually."
+
+  clean_notes = PiiRedactor.scrub_text(raw.notes.strip()) if raw.notes else ""
+  return ExtractedOdometerPhoto(
+      reading_miles=miles,
+      raw_value=raw_val,
+      unit=raw.unit,
+      confidence=raw.confidence,
+      converted_from_km=converted,
+      warning=warning,
+      notes=clean_notes or "Parsed ephemerally from camera photo; image bytes discarded.",
+  )
+
+
+async def run_ephemeral_odometer_photo_runner(
+    image_bytes: bytes,
+    mime_type: str,
+    settings: Settings,
+    *,
+    model: str | BaseLlm | None = None,
+) -> str:
+  """Run a throwaway vision Runner on an odometer image without saving to session storage."""
+  extractor = LlmAgent(
+      name="ephemeral_odometer_photo_extractor",
+      model=model or settings.pro_model,
+      instruction=build_photo_extractor_instruction(settings.default_timezone),
+      output_schema=OdometerPhotoExtraction,
+  )
+  ephemeral_sessions = InMemorySessionService()
+  session = await ephemeral_sessions.create_session(app_name="milewise_photo", user_id="ephemeral")
+  runner = Runner(app_name="milewise_photo", agent=extractor, session_service=ephemeral_sessions)
+  content = types.Content(
+      role="user",
+      parts=[
+          types.Part.from_text(
+              text="Extract only the total vehicle odometer reading and unit (miles vs. km) from this dashboard photo."
+          ),
+          types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+      ],
+  )
+  outputs: list[str] = []
+  async for ev in runner.run_async(user_id="ephemeral", session_id=session.id, new_message=content):
+    if getattr(ev, "partial", False):
+      continue
+    ev_content = getattr(ev, "content", None)
+    if not ev_content or getattr(ev_content, "role", None) != "model":
+      continue
+    for part in ev_content.parts or []:
+      if getattr(part, "text", None):
+        outputs.append(part.text)
+  return "\n".join(outputs)
+
+
+async def extract_odometer_photo_ephemeral(
+    image_bytes: bytes,
+    settings: Settings,
+    *,
+    model_override: str | BaseLlm | None = None,
+) -> ExtractedOdometerPhoto:
+  """Validate image magic bytes and extract odometer mileage in memory without persistence."""
+  validated = validate_image_bytes(image_bytes)
+  if not (bool(settings.google_cloud_project) or model_override is not None):
+    return ExtractedOdometerPhoto(
+        warning="Multimodal vision backend not configured; enter odometer reading manually.",
+        notes="Image bytes validated and discarded without persistence.",
+    )
+  raw_output = await run_ephemeral_odometer_photo_runner(
+      image_bytes,
+      validated.mime_type,
+      settings,
+      model=model_override or settings.pro_model,
+  )
+  parsed = OdometerPhotoExtraction.model_validate_json(_strip_json_fences(raw_output))
+  return normalize_odometer_photo_extraction(parsed)
 
 
 def extract_pending_confirmations(events: list[Any]) -> list[dict[str, Any]]:

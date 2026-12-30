@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncGenerator
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -156,13 +157,18 @@ async def test_http_full_lifecycle_contracts_readings_void_trips_and_hitl(
       assert create_c.status_code == 201
       contract_id = create_c.json()["contract"]["contract_id"]
 
+      today = date.today()
+      normal_date = (today - timedelta(days=2)).isoformat()
+      spike_date = today.isoformat()
+      trip_date = (today + timedelta(days=90)).isoformat()
+
       # Normal reading -> 201
       r1 = await client.post(
           "/api/readings",
           json={
               "contract_id": contract_id,
               "reading_miles": 14_050,
-              "reading_date": "2026-12-31",
+              "reading_date": normal_date,
               "note": "Year 1 checkpoint",
           },
       )
@@ -174,7 +180,7 @@ async def test_http_full_lifecycle_contracts_readings_void_trips_and_hitl(
           json={
               "contract_id": contract_id,
               "reading_miles": 18_420,
-              "reading_date": "2027-01-02",
+              "reading_date": spike_date,
               "note": "Suspicious spike",
           },
       )
@@ -188,7 +194,7 @@ async def test_http_full_lifecycle_contracts_readings_void_trips_and_hitl(
           json={
               "contract_id": contract_id,
               "reading_miles": 18_420,
-              "reading_date": "2027-01-02",
+              "reading_date": spike_date,
               "note": "Typo entry",
               "confirm_anomaly": True,
           },
@@ -214,7 +220,7 @@ async def test_http_full_lifecycle_contracts_readings_void_trips_and_hitl(
               "contract_id": contract_id,
               "title": "Summer Coast Trip",
               "trip_miles": 1_000,
-              "planned_date": "2027-06-15",
+              "planned_date": trip_date,
           },
       )
       assert trip_res.status_code == 201

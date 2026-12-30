@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
+from uuid import uuid4
 
 import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from google.adk.agents.invocation_context import LlmCallsLimitExceededError
+from google.adk.agents.run_config import RunConfig
 from google.adk.models.base_llm import BaseLlm
 from google.adk.runners import Runner
 from google.genai import types
@@ -23,11 +27,13 @@ from app.agent import (
     build_milewise_app,
     build_session_service,
     extract_contract_ephemeral,
+    extract_odometer_photo_ephemeral,
     extract_pending_confirmations,
 )
 from app.config import Settings, get_settings
 from app.models.schemas import (
     ConflictError,
+    InvalidImageError,
     InvalidPdfError,
     LeaseContractInput,
     NotFoundError,
@@ -39,6 +45,7 @@ from app.models.schemas import (
 )
 from app.observability.logging import configure_json_logging, emit_structured_event
 from app.observability.tracing import configure_tracing
+from app.plugins.policy_plugin import make_confirmation_key
 from app.security.auth import (
     OAUTH_STATE_COOKIE_NAME,
     OAUTH_STATE_MAX_AGE_SECONDS,
@@ -71,8 +78,13 @@ CSP_HEADER = (
     "default-src 'self'; "
     "script-src 'self'; "
     "style-src 'self'; "
-    "img-src 'self' data:"
+    "img-src 'self' data:; "
+    "manifest-src 'self'; "
+    "worker-src 'self'"
 )
+
+_CHAT_TURN_TIMEOUT_SECONDS = 90.0
+_MAX_CHAT_LLM_CALLS = 12
 
 
 class ReadingCreateBody(OdometerEntryInput):
@@ -180,7 +192,10 @@ def _serialize_model(item: Any) -> dict[str, Any]:
   return dict(item)
 
 
-def _extract_reply_and_tools(events: list[Any]) -> tuple[str, list[dict[str, Any]]]:
+def _extract_reply_and_tools(
+    events: list[Any],
+    pending_confirmations: list[dict[str, Any]] | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
   """Collect model text reply and redacted tool responses from ADK events."""
   replies: list[str] = []
   tool_results: list[dict[str, Any]] = []
@@ -207,7 +222,16 @@ def _extract_reply_and_tools(events: list[Any]) -> tuple[str, list[dict[str, Any
       text = getattr(part, "text", None)
       if role == "model" and text and not getattr(ev, "partial", False):
         replies.append(text.strip())
-  return ("\n\n".join(r for r in replies if r) or "Ready for your confirmation.", tool_results)
+  combined = "\n\n".join(r for r in replies if r)
+  if combined:
+    return (combined, tool_results)
+  if pending_confirmations:
+    summaries = [
+        item.get("hint") or f"Approve or reject {item.get('tool_name', 'action')}"
+        for item in pending_confirmations
+    ]
+    return ("Pending confirmation required: " + " | ".join(summaries), tool_results)
+  return ("Action completed cleanly.", tool_results)
 
 
 def _current_user_dep(request: Request) -> AuthenticatedUser:
@@ -303,6 +327,25 @@ def create_app(
   def _runner() -> Runner:
     return Runner(app=adk_app, session_service=sess_svc, memory_service=mem_svc)
 
+  async def _collect_bounded_events(**run_kwargs: Any) -> list[Any]:
+    events: list[Any] = []
+    abort_signal = asyncio.Event()
+
+    async def _drain() -> None:
+      async for ev in _runner().run_async(
+          **run_kwargs,
+          run_config=RunConfig(max_llm_calls=_MAX_CHAT_LLM_CALLS),
+          abort_signal=abort_signal,
+      ):
+        events.append(ev)
+
+    try:
+      await asyncio.wait_for(_drain(), timeout=_CHAT_TURN_TIMEOUT_SECONDS)
+    except TimeoutError:
+      abort_signal.set()
+      raise
+    return events
+
   async def _list_session_pending(user_id: str, session_id: str) -> list[dict[str, Any]]:
     sess = await sess_svc.get_session(
         app_name=adk_app.name, user_id=user_id, session_id=session_id
@@ -318,12 +361,40 @@ def create_app(
         fr = getattr(part, "function_response", None)
         if fr and fr.name == "adk_request_confirmation" and fr.id:
           resolved_ids.add(fr.id)
-    return [item for item in pending if item["approval_id"] not in resolved_ids]
+    unresolved = [item for item in pending if item["approval_id"] not in resolved_ids]
+    latest_by_key: dict[str, dict[str, Any]] = {}
+    for item in unresolved:
+      gate_key = make_confirmation_key(item.get("tool_name", ""), item.get("args"))
+      latest_by_key.pop(gate_key, None)
+      latest_by_key[gate_key] = item
+    return list(latest_by_key.values())
 
   if STATIC_DIR.exists():
     api.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
   if GUIDE_IMAGES_DIR.exists():
     api.mount("/guide-images", StaticFiles(directory=str(GUIDE_IMAGES_DIR)), name="guide-images")
+
+  @api.get("/sw.js")
+  async def serve_service_worker() -> Response:
+    sw_path = STATIC_DIR / "sw.js"
+    if not sw_path.exists():
+      raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Service worker not found.")
+    return Response(
+        content=sw_path.read_text(encoding="utf-8"),
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+    )
+
+  @api.get("/manifest.json")
+  async def serve_manifest() -> Response:
+    manifest_path = STATIC_DIR / "manifest.json"
+    if not manifest_path.exists():
+      raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Manifest not found.")
+    return Response(
+        content=manifest_path.read_text(encoding="utf-8"),
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "no-cache"},
+    )
 
   @api.get("/", response_class=HTMLResponse)
   async def serve_index(request: Request) -> HTMLResponse:
@@ -481,7 +552,7 @@ def create_app(
           cfg,
           ledger_service,
           llm_parser=pdf_llm_parser,
-          model_override=pro_model_override if isinstance(pro_model_override, str) else None,
+          model_override=pro_model_override,
       )
     except PayloadTooLargeError as exc:
       raise HTTPException(
@@ -557,11 +628,55 @@ def create_app(
       saved = await ledger_service.record_reading(
           user.user_id, entry, allow_anomaly=bool(flags and body.confirm_anomaly)
       )
-      return JSONResponse(status_code=status.HTTP_201_CREATED, content=saved.model_dump(mode="json"))
+      http_status = status.HTTP_200_OK if saved.already_existed else status.HTTP_201_CREATED
+      return JSONResponse(status_code=http_status, content=saved.model_dump(mode="json"))
     except NotFoundError as exc:
       raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValidationDomainError as exc:
       raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+  @api.post("/api/readings/extract-photo")
+  async def api_extract_odometer_photo(
+      file: Annotated[UploadFile, File(...)],
+      user: _CurrentUser,
+  ) -> JSONResponse:
+    raw_bytes = await file.read()
+    try:
+      extracted = await extract_odometer_photo_ephemeral(
+          raw_bytes,
+          cfg,
+          model_override=pro_model_override,
+      )
+    except PayloadTooLargeError as exc:
+      raise HTTPException(
+          status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(exc)
+      ) from exc
+    except InvalidImageError as exc:
+      raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except (ValueError, RuntimeError) as exc:
+      emit_structured_event(
+          _LOGGER,
+          level=logging.WARNING,
+          event_type="odometer_photo_extract_failed",
+          message=f"Ephemeral odometer photo scan failed: {PiiRedactor.scrub_exception(exc)}",
+          user_id=user.user_id,
+      )
+      return JSONResponse(
+          status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+          content={"detail": "Could not read odometer mileage from image; enter miles manually."},
+      )
+    finally:
+      del raw_bytes
+
+    emit_structured_event(
+        _LOGGER,
+        level=logging.INFO,
+        event_type="odometer_photo_extracted_ephemeral",
+        message="Scanned odometer dashboard photo in memory and discarded bytes.",
+        user_id=user.user_id,
+        details={"confidence": extracted.confidence, "unit": extracted.unit},
+    )
+    return JSONResponse(status_code=status.HTTP_200_OK, content=extracted.model_dump(mode="json"))
 
   @api.post("/api/readings/{reading_id}/void")
   async def api_void_reading(
@@ -606,44 +721,101 @@ def create_app(
   async def api_chat(
       body: ChatRequestBody,
       user: _CurrentUser,
-  ) -> dict[str, Any]:
+  ) -> JSONResponse:
+    contracts = await repo.list_contracts(user.user_id)
+    effective_cid = body.contract_id
+    if not effective_cid and len(contracts) == 1:
+      effective_cid = contracts[0].contract_id
+
     session = None
     if body.session_id:
       session = await sess_svc.get_session(
           app_name=adk_app.name, user_id=user.user_id, session_id=body.session_id
       )
     if session is None:
-      initial_state = {"active_contract_id": body.contract_id} if body.contract_id else {}
+      initial_state = {"active_contract_id": effective_cid} if effective_cid else {}
       session = await sess_svc.create_session(
           app_name=adk_app.name, user_id=user.user_id, state=initial_state
       )
 
+    existing_pending = await _list_session_pending(user.user_id, session.id)
+    pending_keys = [
+        make_confirmation_key(item.get("tool_name", ""), item.get("args"))
+        for item in existing_pending
+    ]
+    state_delta: dict[str, Any] = {"milewise:pending_gate_keys": pending_keys}
+    if effective_cid:
+      state_delta["active_contract_id"] = effective_cid
+
     prompt_text = body.message
-    if body.contract_id:
-      prompt_text = f"[active_contract_id={body.contract_id}]\n{body.message}"
+    if effective_cid:
+      prompt_text = f"[active_contract_id={effective_cid}]\n{body.message}"
+    elif len(contracts) > 1:
+      contract_summary = ", ".join(
+          f"{c.contract_id} ({c.vehicle_name})" for c in contracts[:10]
+      )
+      prompt_text = f"[available_contracts={contract_summary}]\n{body.message}"
 
-    events: list[Any] = []
-    async for ev in _runner().run_async(
-        user_id=user.user_id,
-        session_id=session.id,
-        new_message=types.Content(role="user", parts=[types.Part(text=prompt_text)]),
-    ):
-      events.append(ev)
+    trace_id = uuid4().hex[:12]
+    try:
+      events = await _collect_bounded_events(
+          user_id=user.user_id,
+          session_id=session.id,
+          new_message=types.Content(role="user", parts=[types.Part(text=prompt_text)]),
+          state_delta=state_delta,
+      )
+    except (TimeoutError, LlmCallsLimitExceededError) as exc:
+      emit_structured_event(
+          _LOGGER,
+          level=logging.WARNING,
+          event_type="chat_turn_budget_exceeded",
+          message=f"Chat turn stopped ({type(exc).__name__}).",
+          user_id=user.user_id,
+          session_id=session.id,
+          details={"trace_id": trace_id},
+      )
+      return JSONResponse(
+          status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+          content={
+              "detail": "Concierge timed out or exceeded step limit. Please ask a narrower question.",
+              "trace_id": trace_id,
+          },
+      )
+    except Exception as exc:
+      emit_structured_event(
+          _LOGGER,
+          level=logging.ERROR,
+          event_type="chat_turn_failed",
+          message=f"Unhandled concierge error: {PiiRedactor.scrub_exception(exc)}",
+          user_id=user.user_id,
+          session_id=session.id,
+          details={"trace_id": trace_id},
+      )
+      return JSONResponse(
+          status_code=status.HTTP_502_BAD_GATEWAY,
+          content={
+              "detail": f"Concierge encountered a temporary error (ref: {trace_id}). Please retry.",
+              "trace_id": trace_id,
+          },
+      )
 
-    reply, tool_results = _extract_reply_and_tools(events)
     pending = await _list_session_pending(user.user_id, session.id)
-    return {
-        "session_id": session.id,
-        "reply": PiiRedactor.scrub_text(reply),
-        "pending_confirmations": pending,
-        "tool_results": tool_results,
-    }
+    reply, tool_results = _extract_reply_and_tools(events, pending_confirmations=pending)
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content={
+            "session_id": session.id,
+            "reply": PiiRedactor.scrub_text(reply),
+            "pending_confirmations": pending,
+            "tool_results": tool_results,
+        },
+    )
 
   @api.post("/api/hitl/resume")
   async def api_hitl_resume(
       body: HitlResumeBody,
       user: _CurrentUser,
-  ) -> dict[str, Any]:
+  ) -> JSONResponse:
     session = await sess_svc.get_session(
         app_name=adk_app.name, user_id=user.user_id, session_id=body.session_id
     )
@@ -675,24 +847,75 @@ def create_app(
         )
 
     inv_id = body.invocation_id or match["invocation_id"]
-    events: list[Any] = []
-    async for ev in _runner().run_async(
-        user_id=user.user_id,
-        session_id=body.session_id,
-        invocation_id=inv_id,
-        new_message=build_confirmation_response_content(match["approval_id"], body.confirmed),
-    ):
-      events.append(ev)
+    trace_id = uuid4().hex[:12]
+    try:
+      events = await _collect_bounded_events(
+          user_id=user.user_id,
+          session_id=body.session_id,
+          invocation_id=inv_id,
+          new_message=build_confirmation_response_content(match["approval_id"], body.confirmed),
+      )
+    except (TimeoutError, LlmCallsLimitExceededError) as exc:
+      emit_structured_event(
+          _LOGGER,
+          level=logging.WARNING,
+          event_type="hitl_resume_budget_exceeded",
+          message=f"HITL resume stopped ({type(exc).__name__}).",
+          user_id=user.user_id,
+          session_id=body.session_id,
+          details={"trace_id": trace_id},
+      )
+      return JSONResponse(
+          status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+          content={
+              "ok": False,
+              "detail": "Confirmation resume timed out or exceeded step limit.",
+              "trace_id": trace_id,
+          },
+      )
+    except Exception as exc:
+      emit_structured_event(
+          _LOGGER,
+          level=logging.ERROR,
+          event_type="hitl_resume_failed",
+          message=f"Unhandled HITL resume error: {PiiRedactor.scrub_exception(exc)}",
+          user_id=user.user_id,
+          session_id=body.session_id,
+          details={"trace_id": trace_id},
+      )
+      return JSONResponse(
+          status_code=status.HTTP_502_BAD_GATEWAY,
+          content={
+              "ok": False,
+              "detail": f"Could not complete confirmation (ref: {trace_id}).",
+              "trace_id": trace_id,
+          },
+      )
 
-    reply, tool_results = _extract_reply_and_tools(events)
     remaining = await _list_session_pending(user.user_id, body.session_id)
-    return {
-        "session_id": body.session_id,
-        "confirmed": body.confirmed,
-        "reply": PiiRedactor.scrub_text(reply),
-        "pending_confirmations": remaining,
-        "tool_results": tool_results,
-    }
+    reply, tool_results = _extract_reply_and_tools(events, pending_confirmations=remaining)
+    tool_errors: list[str] = []
+    for tr in tool_results:
+      resp_obj = tr.get("response") or {}
+      st_val = str(resp_obj.get("status", "")).lower()
+      if st_val == "error" or (body.confirmed and st_val == "rejected"):
+        tool_errors.append(
+            str(resp_obj.get("error") or resp_obj.get("detail") or f"Tool {tr.get('tool')} failed.")
+        )
+
+    ok = len(tool_errors) == 0
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content={
+            "ok": ok,
+            "error": PiiRedactor.scrub_text(tool_errors[0]) if tool_errors else None,
+            "session_id": body.session_id,
+            "confirmed": body.confirmed,
+            "reply": PiiRedactor.scrub_text(reply),
+            "pending_confirmations": remaining,
+            "tool_results": tool_results,
+        },
+    )
 
   return api
 

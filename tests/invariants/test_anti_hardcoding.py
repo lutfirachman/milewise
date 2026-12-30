@@ -3,9 +3,39 @@
 from __future__ import annotations
 
 import ast
+from html.parser import HTMLParser
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+class _DashboardHtmlInspector(HTMLParser):
+  """Collects non-empty <input value=...> defaults and preview metric span text."""
+
+  def __init__(self) -> None:
+    super().__init__()
+    self.input_values: list[tuple[str, str]] = []
+    self._capture_id: str | None = None
+    self.element_texts: dict[str, str] = {}
+
+  def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+    attr_map = dict(attrs)
+    if tag == "input":
+      val = (attr_map.get("value") or "").strip()
+      if val:
+        self.input_values.append((attr_map.get("id") or "<unnamed>", val))
+    elem_id = attr_map.get("id")
+    if elem_id in {"preview-annual-rate", "preview-daily-rate"}:
+      self._capture_id = elem_id
+      self.element_texts.setdefault(elem_id, "")
+
+  def handle_data(self, data: str) -> None:
+    if self._capture_id is not None:
+      self.element_texts[self._capture_id] += data
+
+  def handle_endtag(self, tag: str) -> None:
+    if self._capture_id is not None and tag in {"strong", "span"}:
+      self._capture_id = None
 
 
 def _python_files(root: Path) -> list[Path]:
@@ -51,3 +81,37 @@ def test_no_flat_root_test_files() -> None:
   """All tests must live in structured subdirectories under tests/."""
   flat_tests = sorted((PROJECT_ROOT / "tests").glob("test_*.py"))
   assert not flat_tests, f"Forbidden flat test files in tests/: {flat_tests}"
+
+
+def test_no_hardcoded_html_form_values_or_static_preview_metrics() -> None:
+  """Ensure dashboard HTML forms and preview spans contain no pre-filled demo numbers."""
+  html_path = PROJECT_ROOT / "dashboard" / "static" / "index.html"
+  parser = _DashboardHtmlInspector()
+  parser.feed(html_path.read_text(encoding="utf-8"))
+
+  allowed_slider_defaults = {"whatif-trip-slider", "whatif-tax-input"}
+  forbidden_values = [
+      (input_id, val)
+      for input_id, val in parser.input_values
+      if input_id not in allowed_slider_defaults
+  ]
+  assert not forbidden_values, (
+      f"Found pre-filled <input value=...> defaults in index.html: {forbidden_values}"
+  )
+
+  for span_id in ("preview-annual-rate", "preview-daily-rate"):
+    text = parser.element_texts.get(span_id, "").strip()
+    assert text == "--", (
+        f"Expected unpopulated placeholder '--' for #{span_id}, found {text!r}"
+    )
+
+
+def test_no_concrete_domain_anchor_numbers_in_prompts() -> None:
+  """Prevent numeric lease example anchors from re-entering LLM prompt templates."""
+  prompt_files = _python_files(PROJECT_ROOT / "app" / "prompts")
+  assert prompt_files, "Expected prompt modules under app/prompts/"
+  banned_anchors = ("Civic", "7,500", "36,000", "20 cents", "$24,000")
+  for py_file in prompt_files:
+    content = py_file.read_text(encoding="utf-8")
+    hits = [anchor for anchor in banned_anchors if anchor in content]
+    assert not hits, f"Hardcoded example anchors {hits} found in {py_file}"

@@ -19,7 +19,7 @@ async def test_all_tools_have_complete_google_docstrings(tmp_path) -> None:
     await repo.close()
 
   assert tuple(bundle.raw_functions.keys()) == ALL_TOOL_NAMES
-  assert len(ALL_TOOL_NAMES) == 9
+  assert len(ALL_TOOL_NAMES) == 11
 
   for name, fn in bundle.raw_functions.items():
     doc = inspect.getdoc(fn) or ""

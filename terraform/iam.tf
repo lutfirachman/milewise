@@ -12,6 +12,7 @@ locals {
     "roles/aiplatform.user",
     "roles/secretmanager.secretAccessor",
     "roles/cloudtrace.agent",
+    "roles/telemetry.writer",
     "roles/logging.logWriter",
   ])
 }

@@ -42,7 +42,7 @@ async def test_all_nine_tools_bound_and_pdf_extracts_cleanly(
   bundle = build_lease_tools(ledger_service, default_user_id=user_id)
 
   assert tuple(bundle.raw_functions.keys()) == ALL_TOOL_NAMES
-  assert len(bundle.adk_tools) == 9
+  assert len(bundle.adk_tools) == 11
   assert len(CONFIRMATION_GATED_TOOLS) == 4
 
   # 1. Validate synthetic PDF fixture in memory

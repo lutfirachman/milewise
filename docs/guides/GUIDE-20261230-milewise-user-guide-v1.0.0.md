@@ -1,6 +1,6 @@
 # MileWise User Guide
 
-**Version:** `1.0.0` (`v0.1.0` app) · **Last Updated:** `2026-12-30`
+**Version:** `1.1.0` (`v0.2.0` app) · **Last Updated:** `2026-12-30`
 
 MileWise is an ADK-powered Lease Mileage Concierge that pairs deterministic lease math (`LedgerService`) with cautious Gemini agents, Human-in-the-Loop (HITL) approvals, and privacy-first ephemeral PDF parsing.
 
@@ -113,3 +113,11 @@ gcloud compute start-iap-tunnel milewise-bastion 8080 \
 | **HTTP `403 Origin rejected by CSRF policy`** | `PUBLIC_BASE_URL` mismatches browser URL | Set `PUBLIC_BASE_URL` to match the exact scheme + host users visit |
 | **HTTP `413` or `400` on PDF upload** | File exceeds `5 MB`, exceeds `25 pages`, is encrypted, or lacks `%PDF-` header | Export an unencrypted PDF under size/page limits or enter contract terms manually |
 | **HTTP `409 Confirmation request is stale`** | HITL card was already approved/rejected in another tab | Refresh the dashboard to load the latest ledger state |
+
+---
+
+## 8. Mobile PWA Install & Camera Odometer Scan (`v0.2.0`)
+
+- **Install to Home Screen (PWA):** Open MileWise on mobile Safari/Chrome and choose **Add to Home Screen** (or **Install App**). The static-only service worker (`/sw.js`) caches UI stylesheets/scripts while never caching authenticated `/api/*` or `/auth/*` responses.
+- **Ephemeral Odometer Photo Capture:** In **Quick Log & What-If Workbench**, click **Scan Photo**, take a crisp picture of your total vehicle odometer display (`JPEG`/`PNG`/`WebP`/`HEIC`, `<= 8 MB`), wait for Gemini vision extraction to pre-fill **Odometer (mi)** (converting km with an explicit warning when needed), verify the number, and click **Check In**. Raw image bytes are discarded immediately after parsing.
+- **Using on Your Phone Away from Desktop (`public` profile):** Restricted corporate orgs require the workstation IAP tunnel, whereas deploying MileWise to a personal Google Cloud project with `deploy_profile = "public"`, `auth_mode = "google_oauth"`, and `allowed_emails = "you@gmail.com"` exposes the HTTPS Cloud Run URL directly to your authenticated phone browser.

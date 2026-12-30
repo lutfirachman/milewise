@@ -4,6 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MileWise: Lease Mileage Concierge</title>
+  <meta name="theme-color" content="#0b6b4f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
   <link rel="stylesheet" href="/static/styles.css?v=__APP_VERSION__" />
 </head>
 <body data-authenticated="__AUTHENTICATED__">
@@ -133,6 +137,11 @@
                 <input id="quick-odo-date" type="date" required />
               </label>
               <button type="submit" class="btn btn-primary" id="quick-odo-btn">Check In</button>
+              <div class="quick-odo-scan-row">
+                <input id="quick-odo-photo" type="file" accept="image/*" capture="environment" hidden />
+                <button type="button" class="btn btn-sm btn-quiet" id="quick-odo-scan-btn">Scan Photo</button>
+                <span id="quick-odo-scan-status" class="kpi-sub" aria-live="polite">Ephemeral camera scan (photo discarded immediately)</span>
+              </div>
             </form>
 
             <div class="whatif-box">
@@ -313,8 +322,8 @@
       </form>
 
       <div id="contract-preview-strip" class="preview-strip">
-        <span>Live allowance preview: <strong id="preview-annual-rate" class="tabular-num">12,000 mi/yr</strong></span>
-        <span>Daily budget: <strong id="preview-daily-rate" class="tabular-num">32.88 mi/day</strong></span>
+        <span>Live allowance preview: <strong id="preview-annual-rate" class="tabular-num">--</strong></span>
+        <span>Daily budget: <strong id="preview-daily-rate" class="tabular-num">--</strong></span>
       </div>
 
       <form id="contract-save-form" class="contract-groups">
@@ -337,7 +346,7 @@
               <input id="c-miles" type="number" min="1" max="500000" placeholder="e.g. 36000" required />
             </label>
             <label>Start Odometer
-              <input id="c-start-odo" type="number" min="0" max="200000" placeholder="e.g. 0" required />
+              <input id="c-start-odo" type="number" min="0" max="999999" placeholder="e.g. 0" required />
             </label>
           </div>
         </fieldset>
@@ -419,7 +428,7 @@
     <p id="void-target-label" class="kpi-sub"></p>
     <form id="void-form" class="form-grid">
       <label>Reason for voiding
-        <input id="void-reason" type="text" minlength="3" maxlength="300" required value="Digit transposition typo" />
+        <input id="void-reason" type="text" minlength="3" maxlength="300" required placeholder="e.g. Digit transposition typo" />
       </label>
       <label>Replacement odometer (optional)
         <input id="void-replacement" type="number" min="0" max="999999" placeholder="14820" />

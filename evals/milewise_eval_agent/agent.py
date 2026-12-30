@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from app.agent import build_milewise_app
@@ -178,6 +178,10 @@ _SETTINGS = Settings(
     session_db_url=_EVAL_SESS_URL,
 )
 _REPO = SqliteLedgerRepository(_EVAL_DB_PATH, persistent=False)
-_SERVICE = LedgerService(_REPO, default_timezone=_SETTINGS.default_timezone)
+_SERVICE = LedgerService(
+    _REPO,
+    default_timezone=_SETTINGS.default_timezone,
+    today_provider=lambda: date(2027, 1, 3),
+)
 app, _HANDLES = build_milewise_app(_SETTINGS, _SERVICE, default_user_id=EVAL_USER_ID)
 root_agent = app.root_agent

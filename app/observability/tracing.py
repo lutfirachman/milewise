@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 
 from opentelemetry import trace
@@ -10,6 +11,8 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor, SpanExporter
 
 from app.version import APP_NAME, APP_VERSION
+
+_LOGGER = logging.getLogger("milewise.tracing")
 
 
 def enforce_no_content_capture_env() -> None:
@@ -40,15 +43,26 @@ def configure_tracing(
   if exporter is not None:
     provider.add_span_processor(SimpleSpanProcessor(exporter))
   elif enable_cloud_trace:
-    from opentelemetry.exporter.otlp.proto.http.trace_exporter import (  # type: ignore[import-not-found]
-        OTLPSpanExporter,
-    )
+    try:
+      import google.auth
+      from google.auth.transport.requests import AuthorizedSession
+      from opentelemetry.exporter.otlp.proto.http.trace_exporter import (  # type: ignore[import-not-found]
+          OTLPSpanExporter,
+      )
 
-    endpoint = os.getenv(
-        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-        "https://telemetry.googleapis.com/v1/traces",
-    )
-    provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint)))
+      creds, _ = google.auth.default(
+          scopes=["https://www.googleapis.com/auth/cloud-platform"]
+      )
+      endpoint = os.getenv(
+          "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+          "https://telemetry.googleapis.com/v1/traces",
+      )
+      session = AuthorizedSession(creds)
+      provider.add_span_processor(
+          BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint, session=session))
+      )
+    except Exception as exc:
+      _LOGGER.warning("Skipping Cloud OTLP trace exporter init (%s).", type(exc).__name__)
 
   return provider
 

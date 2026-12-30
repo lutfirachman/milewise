@@ -151,10 +151,17 @@ async def test_multi_agent_topology_and_routing_config(
   assert app.name == "milewise"
   assert handles.root_agent.model == "gemini-3.8-flash"
   assert handles.root_agent.include_contents == "default"
+  assert handles.root_agent.sub_agents == []
   assert handles.contract_extractor.model == "gemini-3.1-pro-preview"
-  assert handles.contract_extractor.mode == "single_turn"
+  assert handles.contract_extractor.mode == "task"
+  assert handles.contract_extractor.disallow_transfer_to_parent is True
+  assert handles.contract_extractor.disallow_transfer_to_peers is True
   assert handles.financial_strategist.model == "gemini-3.1-pro-preview"
-  assert handles.financial_strategist.mode == "single_turn"
+  assert handles.financial_strategist.mode == "task"
+  assert handles.financial_strategist.disallow_transfer_to_parent is True
+  assert handles.financial_strategist.disallow_transfer_to_peers is True
+  root_tool_names = {t.name for t in handles.root_agent.tools}
+  assert {"contract_extractor", "financial_strategist", "list_my_contracts", "list_recent_readings"} <= root_tool_names
 
   # Specialists must remain strictly read-only with zero confirmation-gated write tools
   for specialist in (handles.contract_extractor, handles.financial_strategist):

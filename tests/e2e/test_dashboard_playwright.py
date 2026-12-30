@@ -66,6 +66,8 @@ with sync_playwright() as p:
     assert page.locator("#mileage-gauge-svg path").count() >= 2, "Expected semi-arc gauge paths"
     assert page.locator("#burn-down-svg line").count() >= 4, "Expected burn-down chart lines"
     assert page.locator("#decision-matrix-body tr").count() == 3, "Expected 3 lease-end comparison rows"
+    assert page.locator("link[rel='manifest']").count() == 1, "Expected PWA manifest link"
+    assert page.locator("#quick-odo-scan-btn").is_visible(), "Expected ephemeral camera scan trigger"
 
     # Check zero em dashes in visible UI copy
     body_text = page.evaluate("() => document.body.innerText")

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
 from typing import Any
@@ -16,8 +18,15 @@ from google.adk.tools.tool_context import ToolContext
 from google.genai import types
 
 from app.observability.logging import configure_json_logging, emit_structured_event
+from app.tools.lease_tools import CONFIRMATION_GATED_TOOLS
 
 _LOGGER = configure_json_logging(logger_name="milewise.policy")
+
+
+def make_confirmation_key(tool_name: str, args: dict[str, Any] | None) -> str:
+  """Compute deterministic short digest for deduplicating identical pending confirmation gates."""
+  canonical = json.dumps({"tool": tool_name, "args": args or {}}, sort_keys=True, default=str)
+  return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 CALCULATOR_TOOLS: frozenset[str] = frozenset(
     {
@@ -59,6 +68,39 @@ class MileWisePolicyPlugin(BasePlugin):
     self._calc_called_invocations: set[str] = set()
     self.injection_blocked_count: int = 0
     self.ungrounded_math_blocked_count: int = 0
+    self.duplicate_gate_blocked_count: int = 0
+
+  async def before_tool_callback(
+      self,
+      *,
+      tool: BaseTool,
+      tool_args: dict[str, Any],
+      tool_context: ToolContext,
+  ) -> dict[str, Any] | None:
+    """Prevent re-issuing an identical confirmation-gated tool call already awaiting approval."""
+    if tool.name not in CONFIRMATION_GATED_TOOLS:
+      return None
+    if getattr(tool_context, "tool_confirmation", None) is not None:
+      return None
+    pending_keys = tool_context.state.get("milewise:pending_gate_keys") or []
+    gate_key = make_confirmation_key(tool.name, tool_args)
+    if gate_key in pending_keys:
+      self.duplicate_gate_blocked_count += 1
+      emit_structured_event(
+          _LOGGER,
+          level=logging.INFO,
+          event_type="policy_duplicate_confirmation_blocked",
+          message=f"Blocked duplicate pending confirmation call for {tool.name}.",
+          details={"tool_name": tool.name},
+      )
+      return {
+          "status": "already_pending",
+          "message": (
+              f"An identical approval request for {tool.name} is already pending user review. "
+              "Do not re-submit it; answer the user's current question directly."
+          ),
+      }
+    return None
 
   async def before_model_callback(
       self,
@@ -114,14 +156,17 @@ class MileWisePolicyPlugin(BasePlugin):
       tool_context: ToolContext,
       result: Any,
   ) -> dict[str, Any] | None:
-    """Record deterministic calculator tool execution in invocation and session state."""
+    """Record deterministic calculator or draft tool execution cleanly."""
     del tool_args
     is_error = isinstance(result, dict) and result.get("status") == "error"
+    inv_id = getattr(tool_context, "invocation_id", "")
     if tool.name in CALCULATOR_TOOLS and not is_error:
-      inv_id = getattr(tool_context, "invocation_id", "")
       if inv_id:
         self._calc_called_invocations.add(inv_id)
       tool_context.state["milewise:calc_executed"] = True
+    elif tool.name == "draft_lessor_or_calendar_action" and not is_error and inv_id:
+      # Draft invocations may echo user-quoted mileage without weakening later turns' gate.
+      self._calc_called_invocations.add(inv_id)
     return None
 
   async def after_model_callback(

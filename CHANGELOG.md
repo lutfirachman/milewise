@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to **MileWise** are documented in this file.
+
+---
+
+## `[0.2.0]` — `2026-12-30`
+
+### Added
+- **Installable PWA Shell (`dashboard/static/`):** Added `manifest.json`, vector `icon.svg`, static-only `sw.js` (strictly excludes `/api/*`, `/auth/*`, and `/`), and strict CSP `manifest-src` / `worker-src` headers.
+- **Ephemeral Camera Odometer Photo Scan (`POST /api/readings/extract-photo`):** Added Quick Check-In **Scan Photo** (`capture="environment"`), magic-byte validation (`JPEG`/`PNG`/`WebP`/`HEIC`, `<= 8 MB` in `app/security/image_validator.py`), in-memory `gemini-3.1-pro-preview` odometer vision extraction with km-to-miles normalization, and explicit Check-In confirmation before writing.
+- **Two Read-Only Concierge Discovery Tools (`app/tools/lease_tools.py`):** Added `list_my_contracts` and `list_recent_readings` (expanding the toolset from 9 to 11 tools) so chat handles multi-lease comparisons, missing `contract_id`, and latest odometer lookups accurately.
+- **Phone Reachability Guide:** Documented `deploy_profile = "public"` + Google OAuth `ALLOWED_EMAILS` setup in `README.md` and `GUIDE-20261230-milewise-user-guide-v1.0.0.md`.
+- **Regression Suites:** Added `tests/unit/test_v020_audit_regressions.py` and `tests/integration/test_v020_chat_hitl_and_photo.py` (`57 passed, 2 skipped` total).
+
+### Fixed
+- **Prevented `transfer_to_agent` Infinite Loops (`P0-1`, `P1-9`):** Wrapped `contract_extractor` and `financial_strategist` (`mode="task"`, `disallow_transfer_to_parent=True`, `disallow_transfer_to_peers=True`) inside `AgentTool(include_plugins=True)` (`sub_agents=[]`), enforced `RunConfig(max_llm_calls=12)`, wrapped chat/resume runs in `asyncio.wait_for(..., 90s)` returning JSON `504`, and caught unexpected runner exceptions cleanly as JSON `502` + `trace_id`.
+- **Fixed Short-Span Trailing Pace Collapse (`P0-2`):** Deduplicated same-date readings (`max`), enforced a minimum `14`-day span in `30d`/`90d` windows before falling back to contract-start baseline, and clamped pace `>= 0`.
+- **Fixed Chat Void & HITL Error Surfacing (`P0-3`..`P0-5`, `P1-3`):** Resolved `"latest"` aliases and pre-validated target readings inside `void_or_correct_odometer_reading` *before* `request_confirmation`; surfaced `ok: false` + real error toasts in `/api/hitl/resume` & UI; deduplicated pending confirmations by `(tool, args)` hash; blocked duplicate pending gate emissions in `MileWisePolicyPlugin.before_tool_callback`; summarized pending actions cleanly when model text is empty; allowed `draft_lessor_or_calendar_action` invocations through `PolicyPlugin` cleanly.
+- **Hardened Domain Validation & Context (`P1-1`, `P1-4`..`P1-8`, `P2-1`..`P2-3`):** Rejected future odometer readings (`> today + 1d`), flagged backdated readings exceeding subsequent checkpoints, enforced `today <= planned_date <= end_date` for trips, cross-checked `duration_months` against date span, removed `@` from `.ics` `UID` so PII redaction leaves it intact, switched prompts to per-turn callable `InstructionProvider`s, clamped future-start projections to `[start_date, end_date]`, made exact same-day/miles re-submissions idempotent (`HTTP 200`), and raised `start_odometer` limit to `999,999`.
+- **Cloud Trace OTLP Auth (`D1`):** Attached ADC `AuthorizedSession` credentials to `OTLPSpanExporter` alongside `telemetry.googleapis.com` API enablement and `roles/telemetry.writer` IAM in Terraform.
+
+---
+
+## `[0.1.0]` — `2026-12-30`
+
+- Initial MileWise release featuring ADK `2.17.1` multi-agent concierge, 9 typed tools, 4 anomaly detectors, immutable void/correction audit trail, responsive Daylight/Night Drive cockpit UI, Google OAuth 2.0/OIDC + Origin CSRF + CSP, ephemeral multimodal lease PDF extraction, Playwright `5×2` Light/Dark E2E, Terraform IaC (`restricted_org`, `public`, optional Shielded IAP Bastion + Regional Internal ALB), and GitHub Actions CI.

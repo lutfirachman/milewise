@@ -12,9 +12,11 @@ from google.adk.tools.tool_context import ToolContext
 from pydantic import ValidationError
 
 from app.models.schemas import (
+    ConflictError,
     DomainError,
     ExtractedLeaseTerms,
     LeaseContractInput,
+    NotFoundError,
     OdometerEntryInput,
     PlannedTripInput,
     VoidCorrectionInput,
@@ -23,6 +25,8 @@ from app.security.pii_redactor import PiiRedactor
 from app.storage.service import LedgerService
 
 ALL_TOOL_NAMES: tuple[str, ...] = (
+    "list_my_contracts",
+    "list_recent_readings",
     "extract_lease_contract_terms",
     "save_lease_contract",
     "record_odometer_reading",
@@ -114,7 +118,81 @@ def build_lease_tools(
     *,
     default_user_id: str = "dev-user",
 ) -> LeaseToolsetBundle:
-  """Construct all 9 MileWise tool functions bound to a LedgerService instance."""
+  """Construct all 11 MileWise tool functions bound to a LedgerService instance."""
+
+  async def list_my_contracts(
+      tool_context: ToolContext | None = None,
+  ) -> dict[str, Any]:
+    """List lease contracts belonging to the authenticated driver.
+
+    Args:
+      tool_context: ADK runtime tool context injected automatically.
+
+    Returns:
+      Dictionary containing count and ordered contract summaries (id, vehicle, term, cap).
+    """
+    user_id = _resolve_user_id(tool_context, default_user_id)
+    contracts = await service.list_contracts(user_id)
+    return {
+        "count": len(contracts),
+        "contracts": [
+            {
+                "contract_id": c.contract_id,
+                "vehicle_name": c.vehicle_name,
+                "start_date": c.start_date.isoformat(),
+                "end_date": c.end_date.isoformat(),
+                "duration_months": c.duration_months,
+                "total_miles_allowed": c.total_miles_allowed,
+                "excess_mile_rate_usd": c.excess_mile_rate_usd,
+                "start_odometer": c.start_odometer,
+            }
+            for c in contracts
+        ],
+    }
+
+  async def list_recent_readings(
+      contract_id: str,
+      limit: int = 10,
+      include_voided: bool = False,
+      tool_context: ToolContext | None = None,
+  ) -> dict[str, Any]:
+    """List recent odometer readings for a lease contract newest-first.
+
+    Args:
+      contract_id: Target lease contract identifier.
+      limit: Maximum number of recent readings to return (1-50).
+      include_voided: Whether to include previously voided readings in results.
+      tool_context: ADK runtime tool context injected automatically.
+
+    Returns:
+      Dictionary containing recent readings with reading_id, reading_miles, date, and status.
+    """
+    user_id = _resolve_user_id(tool_context, default_user_id)
+    try:
+      readings = await service.list_recent_readings(
+          user_id, contract_id, limit=limit, include_voided=include_voided
+      )
+      return {
+          "contract_id": contract_id,
+          "count": len(readings),
+          "readings": [
+              {
+                  "reading_id": r.reading_id,
+                  "reading_miles": r.reading_miles,
+                  "reading_date": r.reading_date.isoformat(),
+                  "delta_miles": r.delta_miles,
+                  "miles_per_day": r.miles_per_day,
+                  "status": r.status,
+                  "note": r.note,
+              }
+              for r in readings
+          ],
+      }
+    except DomainError as exc:
+      return _error_payload(
+          exc,
+          recovery_hint="Call list_my_contracts first to inspect valid contract IDs.",
+      )
 
   def extract_lease_contract_terms(
       raw_text: str,
@@ -341,25 +419,73 @@ def build_lease_tools(
 
     Args:
       contract_id: Target lease contract identifier.
-      target_reading_id: Existing reading identifier to mark voided in audit history.
+      target_reading_id: Reading identifier to void, or 'latest' for most recent active entry.
       reason: Short explanation recorded in the immutable audit log.
       corrected_miles: Optional corrected odometer mileage replacement.
       corrected_date: Optional corrected YYYY-MM-DD date (defaults to target reading date).
       tool_context: ADK runtime tool context injected automatically.
 
     Returns:
-      VoidCorrectionResult JSON or guided error payload.
+      VoidCorrectionResult JSON, pre-validated confirmation pause request, or error payload.
     """
     user_id = _resolve_user_id(tool_context, default_user_id)
     idem_key = getattr(tool_context, "function_call_id", None) if tool_context else None
+    clean_reason = PiiRedactor.scrub_text(reason).strip()
     try:
+      target = await service.resolve_target_reading(user_id, contract_id, target_reading_id)
       payload = VoidCorrectionInput(
           contract_id=contract_id,
-          target_reading_id=target_reading_id,
-          reason=PiiRedactor.scrub_text(reason),
+          target_reading_id=target.reading_id,
+          reason=clean_reason,
           corrected_miles=corrected_miles,
           corrected_date=date.fromisoformat(corrected_date) if corrected_date else None,
       )
+    except (ValidationError, ValueError, DomainError, NotFoundError, ConflictError) as exc:
+      return _error_payload(
+          exc,
+          recovery_hint=(
+              "Call list_recent_readings to inspect active reading IDs, provide reason >= 3 chars, "
+              "and verify ISO corrected_date."
+          ),
+      )
+
+    if tool_context is None:
+      return {
+          "status": "confirmation_required",
+          "target_reading_id": target.reading_id,
+          "recovery_hint": "Voiding or replacing an odometer entry requires interactive confirmation.",
+      }
+    if not tool_context.tool_confirmation:
+      repl_note = (
+          f" and replace with {corrected_miles:,} mi"
+          if corrected_miles is not None
+          else ""
+      )
+      tool_context.request_confirmation(
+          hint=(
+              f"Confirm voiding odometer reading {target.reading_id} "
+              f"({target.reading_miles:,} mi on {target.reading_date.isoformat()}){repl_note} "
+              f"(reason: {clean_reason})."
+          ),
+          payload={
+              "contract_id": contract_id,
+              "target_reading_id": target.reading_id,
+              "original_miles": target.reading_miles,
+              "original_date": target.reading_date.isoformat(),
+              "corrected_miles": corrected_miles,
+              "reason": clean_reason,
+          },
+      )
+      tool_context.actions.skip_summarization = True
+      return {
+          "status": "confirmation_required",
+          "target_reading_id": target.reading_id,
+          "message": "Void/correction validated and paused pending user confirmation.",
+      }
+    if not tool_context.tool_confirmation.confirmed:
+      return {"status": "rejected", "error": "Odometer void/correction rejected by user."}
+
+    try:
       result = await service.void_or_correct_reading(
           user_id, payload, idempotency_key=idem_key
       )
@@ -367,7 +493,7 @@ def build_lease_tools(
     except (ValidationError, ValueError, DomainError) as exc:
       return _error_payload(
           exc,
-          recovery_hint="Verify contract_id, an unvoided target_reading_id, and ISO corrected_date.",
+          recovery_hint="Verify target_reading_id is still active and replacement values are valid.",
       )
 
   async def add_planned_trip(
@@ -548,6 +674,8 @@ def build_lease_tools(
       )
 
   raw_functions: dict[str, Any] = {
+      "list_my_contracts": list_my_contracts,
+      "list_recent_readings": list_recent_readings,
       "extract_lease_contract_terms": extract_lease_contract_terms,
       "save_lease_contract": save_lease_contract,
       "record_odometer_reading": record_odometer_reading,
@@ -560,10 +688,12 @@ def build_lease_tools(
   }
 
   adk_tools: list[FunctionTool] = [
+      FunctionTool(list_my_contracts),
+      FunctionTool(list_recent_readings),
       FunctionTool(extract_lease_contract_terms),
       FunctionTool(save_lease_contract, require_confirmation=True),
       FunctionTool(record_odometer_reading),
-      FunctionTool(void_or_correct_odometer_reading, require_confirmation=True),
+      FunctionTool(void_or_correct_odometer_reading),
       FunctionTool(add_planned_trip, require_confirmation=True),
       FunctionTool(calculate_mileage_projection),
       FunctionTool(simulate_trip_overage_impact),
@@ -572,6 +702,8 @@ def build_lease_tools(
   ]
 
   read_only_tools: list[FunctionTool] = [
+      FunctionTool(list_my_contracts),
+      FunctionTool(list_recent_readings),
       FunctionTool(calculate_mileage_projection),
       FunctionTool(simulate_trip_overage_impact),
       FunctionTool(compare_end_of_lease_options),

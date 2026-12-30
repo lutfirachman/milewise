@@ -32,6 +32,10 @@ class InvalidPdfError(DomainError):
   """Raised when uploaded bytes fail PDF magic-byte, encryption, or page checks."""
 
 
+class InvalidImageError(DomainError):
+  """Raised when uploaded bytes fail camera/odometer image validation."""
+
+
 class LeaseContractInput(BaseModel):
   """Validated input required to create a lease contract."""
 
@@ -41,16 +45,22 @@ class LeaseContractInput(BaseModel):
   duration_months: int = Field(..., ge=1, le=84)
   total_miles_allowed: int = Field(..., gt=0, le=500_000)
   excess_mile_rate_usd: float = Field(..., ge=0.0, le=10.0)
-  start_odometer: int = Field(default=0, ge=0, le=200_000)
+  start_odometer: int = Field(default=0, ge=0, le=999_999)
   residual_value_usd: float = Field(default=0.0, ge=0.0, le=500_000.0)
   disposition_fee_usd: float = Field(default=0.0, ge=0.0, le=10_000.0)
   purchase_option_fee_usd: float = Field(default=0.0, ge=0.0, le=10_000.0)
 
   @model_validator(mode="after")
   def _check_dates(self) -> LeaseContractInput:
-    """Ensure end_date strictly follows start_date."""
+    """Ensure end_date strictly follows start_date and matches duration_months."""
     if self.end_date <= self.start_date:
       raise ValueError("end_date must be strictly after start_date.")
+    approx_months = (self.end_date - self.start_date).days / 30.4375
+    if abs(approx_months - self.duration_months) > 1.5:
+      raise ValueError(
+          f"duration_months ({self.duration_months}) conflicts with date span "
+          f"(~{round(approx_months)} months between {self.start_date} and {self.end_date})."
+      )
     return self
 
 
@@ -248,3 +258,15 @@ class AuditEvent(BaseModel):
   reason: str
   metadata: dict[str, Any] = Field(default_factory=dict)
   created_at: datetime
+
+
+class ExtractedOdometerPhoto(BaseModel):
+  """Ephemeral odometer reading extracted from a dashboard photo without persistence."""
+
+  reading_miles: int | None = Field(default=None, ge=0, le=999_999)
+  raw_value: int | None = Field(default=None, ge=0, le=2_000_000)
+  unit: Literal["miles", "km", "unknown"] = "unknown"
+  confidence: Literal["high", "medium", "low"] = "low"
+  converted_from_km: bool = False
+  warning: str = ""
+  notes: str = ""

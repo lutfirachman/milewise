@@ -11,11 +11,13 @@ from .auth import (
     verify_session_cookie,
 )
 from .context_resolver import resolve_context
+from .image_validator import ImageValidationResult, validate_image_bytes
 from .pdf_validator import PdfValidationResult, validate_pdf_bytes
 from .pii_redactor import PiiRedactor
 
 __all__ = [
     "AuthenticatedUser",
+    "ImageValidationResult",
     "PdfValidationResult",
     "PiiRedactor",
     "clear_session_cookie",
@@ -24,6 +26,7 @@ __all__ = [
     "resolve_context",
     "set_session_cookie",
     "sign_session_cookie",
+    "validate_image_bytes",
     "validate_pdf_bytes",
     "verify_origin_or_referer",
     "verify_session_cookie",

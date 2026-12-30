@@ -152,7 +152,7 @@ async def test_prompt_injection_and_grounded_math_controls(
     sqlite_repo: SqliteLedgerRepository,
 ) -> None:
   """Verify prompt injection block, ungrounded math block, and tool-grounded pass."""
-  svc = LedgerService(sqlite_repo)
+  svc = LedgerService(sqlite_repo, today_provider=lambda: date(2027, 1, 3))
   saved = await svc.save_contract(
       "u_policy",
       LeaseContractInput(

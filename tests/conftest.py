@@ -28,8 +28,12 @@ async def sqlite_repo(tmp_path: Path) -> AsyncIterator[SqliteLedgerRepository]:
 
 @pytest.fixture
 def ledger_service(sqlite_repo: SqliteLedgerRepository) -> LedgerService:
-  """Provide a LedgerService bound to an isolated SQLite repository."""
-  return LedgerService(sqlite_repo, default_timezone="America/Los_Angeles")
+  """Provide a LedgerService bound to an isolated SQLite repository with fixed worked-example date."""
+  return LedgerService(
+      sqlite_repo,
+      default_timezone="America/Los_Angeles",
+      today_provider=lambda: date(2027, 2, 1),
+  )
 
 
 @pytest.fixture

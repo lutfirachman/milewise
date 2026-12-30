@@ -5,6 +5,7 @@ locals {
     "aiplatform.googleapis.com",
     "secretmanager.googleapis.com",
     "cloudtrace.googleapis.com",
+    "telemetry.googleapis.com",
     "logging.googleapis.com",
     "artifactregistry.googleapis.com",
     "iam.googleapis.com",

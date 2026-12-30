@@ -67,7 +67,7 @@ def test_pdf_validator_blocks_oversize_fake_magic_and_page_overflow() -> None:
     validate_pdf_bytes(over_page_bytes)
 
 
-def test_write_tools_expose_zero_llm_confirmation_bypass_flags(
+async def test_write_tools_expose_zero_llm_confirmation_bypass_flags(
     ledger_service: LedgerService,
 ) -> None:
   """No tool exposes approved/confirm_anomaly/skip_confirmation parameters to the LLM."""
@@ -92,8 +92,14 @@ def test_write_tools_expose_zero_llm_confirmation_bypass_flags(
   assert {"save_lease_contract", "void_or_correct_odometer_reading", "add_planned_trip"} <= set(
       CONFIRMATION_GATED_TOOLS
   )
-  for gated in ("save_lease_contract", "void_or_correct_odometer_reading", "add_planned_trip"):
+  for gated in ("save_lease_contract", "add_planned_trip"):
     assert getattr(tool_map[gated], "_require_confirmation", False) is True
+
+  # void_or_correct_odometer_reading pre-validates target before pausing via request_confirmation
+  invalid_void = await bundle.raw_functions["void_or_correct_odometer_reading"](
+      "missing_contract", "latest", "Correction test"
+  )
+  assert invalid_void["status"] == "error"
 
 
 def test_resolve_context_never_reads_process_environ(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -780,21 +780,27 @@ function renderChat() {
 }
 
 function updateContractPreview() {
-  const months = Math.max(1, Number(document.getElementById("c-months")?.value || 36));
-  const totalMiles = Math.max(0, Number(document.getElementById("c-miles")?.value || 0));
+  const monthsRaw = Number(document.getElementById("c-months")?.value);
+  const totalMiles = Number(document.getElementById("c-miles")?.value);
   const startRaw = document.getElementById("c-start-date")?.value;
   const endRaw = document.getElementById("c-end-date")?.value;
+  const annEl = document.getElementById("preview-annual-rate");
+  const dayEl = document.getElementById("preview-daily-rate");
 
-  let days = Math.round((months * 365) / 12);
+  if (!Number.isFinite(monthsRaw) || monthsRaw <= 0 || !Number.isFinite(totalMiles) || totalMiles <= 0) {
+    if (annEl) annEl.textContent = "--";
+    if (dayEl) dayEl.textContent = "--";
+    return;
+  }
+
+  let days = Math.round((monthsRaw * 365) / 12);
   if (startRaw && endRaw) {
     const diff = (Date.parse(endRaw) - Date.parse(startRaw)) / 86_400_000;
     if (Number.isFinite(diff) && diff > 0) days = diff;
   }
 
-  const annual = Math.round((totalMiles * 12) / months);
+  const annual = Math.round((totalMiles * 12) / monthsRaw);
   const daily = totalMiles / Math.max(1, days);
-  const annEl = document.getElementById("preview-annual-rate");
-  const dayEl = document.getElementById("preview-daily-rate");
   if (annEl) annEl.textContent = `${annual.toLocaleString()} mi/yr`;
   if (dayEl) dayEl.textContent = `${daily.toFixed(2)} mi/day`;
 }
@@ -895,7 +901,11 @@ async function resumeHitl(item, confirmed) {
     if (res.data.reply) {
       state.chatMessages.push({ role: "assistant", text: res.data.reply });
     }
-    showToast(confirmed ? "Approved and persisted to ledger." : "Action rejected cleanly; zero changes written.");
+    if (res.data.ok === false) {
+      showToast(res.data.error || res.data.reply || "Confirmed action failed to apply.");
+    } else {
+      showToast(confirmed ? "Approved and persisted to ledger." : "Action rejected cleanly; zero changes written.");
+    }
     await loadDashboard(state.contract ? state.contract.contract_id : null);
   } finally {
     if (typing) typing.hidden = true;
@@ -905,6 +915,7 @@ async function resumeHitl(item, confirmed) {
 function openVoidDialog(reading) {
   state.voidTargetId = reading.reading_id;
   document.getElementById("void-target-label").textContent = `Target entry: ${reading.reading_date} | ${Number(reading.reading_miles).toLocaleString()} mi`;
+  document.getElementById("void-reason").value = "";
   document.getElementById("void-replacement").value = "";
   document.getElementById("void-dialog").showModal();
 }
@@ -1046,8 +1057,45 @@ function wireEvents() {
       return;
     }
     document.getElementById("quick-odo-miles").value = "";
+    const scanStatus = document.getElementById("quick-odo-scan-status");
+    if (scanStatus) scanStatus.textContent = "Ephemeral camera scan (photo discarded immediately)";
     showToast("Odometer check-in saved.");
     await loadDashboard(state.contract.contract_id);
+  });
+
+  // Ephemeral Camera Odometer Photo Scan (bytes discarded immediately on backend)
+  const scanBtn = document.getElementById("quick-odo-scan-btn");
+  const photoInput = document.getElementById("quick-odo-photo");
+  scanBtn?.addEventListener("click", () => photoInput?.click());
+  photoInput?.addEventListener("change", async () => {
+    const file = photoInput.files?.[0];
+    if (!file) return;
+    const scanStatus = document.getElementById("quick-odo-scan-status");
+    scanBtn.disabled = true;
+    if (scanStatus) scanStatus.textContent = "Scanning dashboard photo in memory...";
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await apiJson("/api/readings/extract-photo", { method: "POST", body: fd });
+      if (!res.ok || !res.data) {
+        const msg = (res.data && res.data.detail) || "Could not extract odometer reading from photo.";
+        if (scanStatus) scanStatus.textContent = msg;
+        showToast(msg);
+        return;
+      }
+      const milesInput = document.getElementById("quick-odo-miles");
+      if (res.data.reading_miles !== null && res.data.reading_miles !== undefined && milesInput) {
+        milesInput.value = String(res.data.reading_miles);
+        milesInput.classList.add("input-extracted");
+      }
+      const detail = res.data.warning
+        || `Scanned ${Number(res.data.reading_miles).toLocaleString()} mi (${res.data.confidence} confidence). Click Check In to confirm.`;
+      if (scanStatus) scanStatus.textContent = detail;
+      showToast(detail);
+    } finally {
+      photoInput.value = "";
+      scanBtn.disabled = false;
+    }
   });
 
   // What-If Slider & Lease-End Matrix Inputs
@@ -1333,6 +1381,11 @@ function wireEvents() {
 document.addEventListener("DOMContentLoaded", () => {
   initTheme();
   wireEvents();
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      // Non-fatal in environments restricting service workers
+    });
+  }
   if (document.body.dataset.authenticated === "true") {
     loadDashboard();
   } else {

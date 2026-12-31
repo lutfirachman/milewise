@@ -6,7 +6,7 @@
 
 ## Objective
 
-Implement the non-blocking `v0.3` backlog (`B1`–`B3`) together with two FDE L200 curriculum-aligned upgrades (`M-1` proactive sanitized cross-session memory recall and `M-2` live specification sync) as `v0.3.0rc1` without mutating the `v0.2.1` baseline.
+Implement the non-blocking `v0.3` backlog (`B1`–`B3`) together with two agent-architecture upgrades (`M-1` proactive sanitized cross-session memory recall and `M-2` live specification sync) as `v0.3.0rc1` without mutating the `v0.2.1` baseline.
 
 ## Scope & Architecture Alignment
 
